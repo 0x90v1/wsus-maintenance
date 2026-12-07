@@ -1,4 +1,6 @@
 ﻿# Author: Andreas Klaus
+# The calendar uses local due dates and completed live runs. Decline rules use
+# the site configuration. Both groups of functions are also used by offline tests.
 function Get-RunPeriod($Settings, [datetime]$Date, [string]$Mode) {
     $monthly = $Date.Day -eq [Math]::Min([int]$Settings.MonthDay,[datetime]::DaysInMonth($Date.Year,$Date.Month))
     switch ($Mode) {

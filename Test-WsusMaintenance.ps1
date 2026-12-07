@@ -1,5 +1,11 @@
 ﻿# Author: Andreas Klaus
-# Offline-Regressionstests. Keine Anmeldung, kein WSUS, keine Datenbank, keine Aufgabe.
+<#
+.SYNOPSIS
+Runs the offline regression suite using local fixtures and simulated maintenance steps.
+.DESCRIPTION
+Use Windows PowerShell 5.1. Tests cover the calendar, decline rules, report
+formats and command dispatch without connecting to WSUS or modifying its database.
+#>
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
 $cfg=Get-Content -LiteralPath (Join-Path $root 'Wartung.example.json') -Encoding UTF8 -Raw|ConvertFrom-Json
@@ -9,9 +15,9 @@ foreach($f in Get-ChildItem $root -Filter '*.ps1'){
     $asts[$f.Name]=[Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$null,[ref]$parseErrors)
     if($parseErrors){throw ($parseErrors.Message -join ', ')}
 }
-. (Join-Path $root 'Regeln.ps1')
-. (Join-Path $root 'Betrieb.ps1')
-. (Join-Path $root 'Datenbank.ps1')
+. (Join-Path $root 'WsusRules.ps1')
+. (Join-Path $root 'WsusOperations.ps1')
+. (Join-Path $root 'WsusDatabase.ps1')
 $tested=0
 function Assert-Case($name,$value){if(!$value){throw "Fehlgeschlagen: $name"};$script:tested++}
 foreach($pair in @(@('2026-01-01','Quarterly'),@('2026-02-01','Monthly'),@('2026-02-02','Daily'),@('2026-10-01','Quarterly'))){
@@ -132,17 +138,17 @@ foreach($period in 'First','Daily','Monthly','Quarterly'){
     $Mode=$period
     $sequence=[Collections.Generic.List[string]]::new()
     & $routine
-    Assert-Case "Cleanup und Statistik $period" ('WSUS Cleanup Wizard' -in $sequence -and $sequence[-1] -eq 'Datenbankkennzahlen')
-    Assert-Case "Backuptermin $period" (('SUSDB-Sicherung' -in $sequence) -eq ($period -ne 'Daily'))
-    Assert-Case "Manueller Shrink $period" (('SQL-Dateigroessen' -in $sequence) -eq ($period -eq 'Monthly'))
-    Assert-Case "Manuelle Orphan-Bereinigung $period" (('Verwaiste Daten' -in $sequence) -eq ($period -eq 'Daily'))
+    Assert-Case "Cleanup und Statistik $period" ('WSUS Cleanup Wizard' -in $sequence -and $sequence[-1] -eq 'Database metrics')
+    Assert-Case "Backuptermin $period" (('SUSDB backup' -in $sequence) -eq ($period -ne 'Daily'))
+    Assert-Case "Manueller Shrink $period" (('SQL file sizes' -in $sequence) -eq ($period -eq 'Monthly'))
+    Assert-Case "Manuelle Orphan-Bereinigung $period" (('Orphaned data' -in $sequence) -eq ($period -eq 'Daily'))
 }
 foreach($Mode in 'Scheduled','Audit'){
     foreach($period in 'Daily','Monthly','Quarterly'){
         $sequence.Clear()
         & $routine
-        Assert-Case "Monatlicher Shrink $Mode $period" (('SQL-Dateigroessen' -in $sequence) -eq ($period -ne 'Daily'))
-        Assert-Case "Taegliche Orphan-Bereinigung $Mode $period" ('Verwaiste Daten' -in $sequence)
+        Assert-Case "Monatlicher Shrink $Mode $period" (('SQL file sizes' -in $sequence) -eq ($period -ne 'Daily'))
+        Assert-Case "Taegliche Orphan-Bereinigung $Mode $period" ('Orphaned data' -in $sequence)
     }
 }
 
@@ -216,12 +222,17 @@ try{& $switchTrigger}catch{$exception=$_.Exception.Message}
 Assert-Case 'Fehlgeschlagene Triggeruebernahme rollt zurueck' ($dbCalls.Count -eq 3 -and $dbCalls[2] -match 'ROLLBACK' -and $exception -eq 'Trigger-Testfehler')
 $journalTest=Join-Path ([IO.Path]::GetTempPath()) ('WSUS-Journal-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -Type Directory -Path $journalTest
+$testLogs=Join-Path $journalTest 'Logs'
+$null=New-Item -Type Directory -Path $testLogs
 $testFiles=@()
 try{
     $reader=Join-Path $root 'Get-WsusLog.ps1'
+    $localReader=Join-Path $journalTest 'Get-WsusLog.ps1'
+    Copy-Item -LiteralPath $reader -Destination $localReader
+    $testFiles+=$localReader
     foreach($status in 'Preview','Completed','Failed','Running','ReadError'){
         $id='20261207-110000-'+[guid]::NewGuid().ToString('N')
-        $file=Join-Path $journalTest ($id+'.json')
+        $file=Join-Path $testLogs ($id+'.json')
         $testFiles+=$file
         $record=@{Run=$id;Mode='Daily';StartUTC='2026-12-07T10:00:00Z';State=$status;Apply=($status -eq 'Completed');Steps=@()}
         if($status -ne 'Running'){$record.EndUTC='2026-12-07T10:00:13Z'}
@@ -229,16 +240,17 @@ try{
         if($status -eq 'Failed'){$record.MailError='Test SMTP'}
         if($status -eq 'ReadError'){[IO.File]::WriteAllText($file,'{')}else{$record|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $file -Encoding UTF8}
     }
-    $data=@(& $reader -Path $journalTest)
+    $data=@(& $localReader)
+    Assert-Case 'Reader defaults to the Logs subfolder' ($data.Count -eq 5 -and @($data|Where-Object {(Split-Path $_.Path) -ne $testLogs}).Count -eq 0)
     Assert-Case 'Alle Laufzustaende inklusive Lesefehler' ($data.Count -eq 5 -and 'ReadError' -in $data.State)
     $preview=$data|Where-Object State -eq Preview
     Assert-Case 'Laufzeit und Warnung' ($preview.Seconds -eq 13 -and $preview.Warnings -contains 'IIS')
     Assert-Case 'Berichtsfehler sichtbar' (($data|Where-Object State -eq Failed).Error -eq 'Test SMTP')
     Assert-Case 'Lauf ohne Endzeit' ($null -eq ($data|Where-Object State -eq Running).Seconds)
-    Assert-Case 'Problemfilter' (@(& $reader -Path $journalTest -ProblemsOnly).Count -eq 4)
-    Assert-Case 'Produktivfilter behaelt unlesbare Journale sichtbar' (@(& $reader -Path $journalTest -LiveOnly).Count -eq 2)
-    Assert-Case 'Zeitfilter behaelt unlesbare Journale sichtbar' (@(& $reader -Path $journalTest -Since ([datetimeoffset]'2026-12-08T00:00:00Z')).Count -eq 1)
-}finally{foreach($file in $testFiles){if([IO.File]::Exists($file)){[IO.File]::Delete($file)}};[IO.Directory]::Delete($journalTest)}
+    Assert-Case 'Problem filter' (@(& $reader -Path $testLogs -ProblemsOnly).Count -eq 4)
+    Assert-Case 'Live filter retains unreadable journals' (@(& $reader -Path $testLogs -LiveOnly).Count -eq 2)
+    Assert-Case 'Time filter retains unreadable journals' (@(& $reader -Path $testLogs -Since ([datetimeoffset]'2026-12-08T00:00:00Z')).Count -eq 1)
+}finally{foreach($file in $testFiles){if([IO.File]::Exists($file)){[IO.File]::Delete($file)}};[IO.Directory]::Delete($testLogs);[IO.Directory]::Delete($journalTest)}
 $w3cFile=Join-Path ([IO.Path]::GetTempPath()) ('WsusMaintenance-W3C-'+[guid]::NewGuid().ToString('N')+'.log')
 try{
     @(
@@ -280,9 +292,9 @@ $wizard=Import-TestFunction 'Invoke-Wizard'
 & {
     $period='First';$Mode='First';$sequence=[Collections.Generic.List[string]]::new()
     & $routine
-    Assert-Case 'Fresh first run preserves drivers' ('Treiber-Erstbereinigung' -notin $sequence)
+    Assert-Case 'Fresh first run preserves drivers' ('Initial driver cleanup' -notin $sequence)
     $cfg=[pscustomobject]@{};$sequence.Clear()
     & $routine
-    Assert-Case 'Legacy first run retains driver cleanup' ('Treiber-Erstbereinigung' -in $sequence)
+    Assert-Case 'Legacy first run retains driver cleanup' ('Initial driver cleanup' -in $sequence)
 }
-"OK: $tested lokale Pruefungen, PowerShell $($PSVersionTable.PSVersion)"
+"OK: $tested offline checks, PowerShell $($PSVersionTable.PSVersion)"

@@ -1,4 +1,5 @@
 ﻿# Author: Andreas Klaus
+# Shared helpers for filesystem permissions, IIS evidence and report delivery.
 function Get-RegularDirectory([string]$Path,[switch]$Create) {
     if($Path -notmatch '^[A-Za-z]:\\' -or $Path -match '(^|\\)\.\.?($|\\)'){throw "Lokaler absoluter Pfad erforderlich: $Path"}
     $full=[IO.Path]::GetFullPath($Path).TrimEnd('\')
@@ -15,13 +16,23 @@ function Get-RegularDirectory([string]$Path,[switch]$Create) {
     $full
 }
 
+function Get-LocalAdministratorSid {
+    # Account names can be localized or renamed. Resolve RID 500 in the local SAM.
+    $admin=@(Get-CimInstance Win32_UserAccount -Filter "LocalAccount=TRUE AND SID LIKE '%-500'" |
+        Where-Object { $_.Domain -ieq $env:COMPUTERNAME -and $_.SID -match '^S-1-5-21-\d+-\d+-\d+-500$' })
+    if($admin.Count -eq 1){$admin[0].SID}
+}
+
 function Get-PrivateReportDirectory([string]$Path){
     $target=Get-RegularDirectory $Path
     $install=Join-Path $env:ProgramFiles 'WSUS Wartung'
     if($target -ine $install){throw "Erwarteter Wartungsordner: $install"}
-    $directories=@($target)
+    # Check the installation root before creating a private directory for reports.
+    $logs=Get-RegularDirectory (Join-Path $target 'Logs')
+    $directories=@($target,$logs)
     $adminSid=[Security.Principal.SecurityIdentifier]'S-1-5-32-544'
     $systemSid=[Security.Principal.SecurityIdentifier]'S-1-5-18'
+    $trustedWriters=@($adminSid.Value,$systemSid.Value)+@(Get-LocalAdministratorSid)
     foreach($dir in $directories){
         if(![IO.Directory]::Exists($dir)){
             $acl=[Security.AccessControl.DirectorySecurity]::new()
@@ -36,10 +47,10 @@ function Get-PrivateReportDirectory([string]$Path){
         if($current.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $adminSid.Value,$systemSid.Value){throw "Unsicherer Besitzer des Berichtsordners: $dir"}
         $mask=[int]([Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership')
         foreach($rule in $current.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
-            if($rule.AccessControlType -eq 'Allow' -and ([int]$rule.FileSystemRights -band $mask) -and $rule.IdentityReference.Value -notin $adminSid.Value,$systemSid.Value){throw "Fremdes Schreibrecht im Berichtsordner: $dir"}
+            if($rule.AccessControlType -eq 'Allow' -and ([int]$rule.FileSystemRights -band $mask) -and $rule.IdentityReference.Value -notin $trustedWriters){throw "Unexpected writer in report directory: $dir"}
         }
     }
-    return $target
+    return $logs
 }
 function Get-IisSite {
     $sites=@(Get-Website|Where-Object {($_.bindings.Collection|Where-Object {$_.protocol -eq 'https' -and ($_.bindingInformation -split ':')[-2] -eq [string]$cfg.TlsPort})})
