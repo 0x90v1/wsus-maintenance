@@ -1,4 +1,4 @@
-﻿# Autor: Andreas Klaus
+﻿# Author: Andreas Klaus
 function Get-RunPeriod($Settings, [datetime]$Date, [string]$Mode) {
     $monthly = $Date.Day -eq [Math]::Min([int]$Settings.MonthDay,[datetime]::DaysInMonth($Date.Year,$Date.Month))
     switch ($Mode) {
@@ -109,6 +109,7 @@ function Get-DeclineRules($Settings, [string]$Period) {
 
 function Get-DeclineReasons($Update, $Rules, $Settings, [datetime]$UtcNow) {
     if ($Update.IsDeclined) {return}
+    if ($Settings.ProtectApprovedUpdates -eq $true -and $Update.IsApproved) {return}
     $title=[string]$Update.Title
     $products=@($Update.ProductTitles) -join ' | '
     $text="$title | $products | $($Update.LegacyName)"
