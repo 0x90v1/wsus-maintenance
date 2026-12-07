@@ -47,8 +47,8 @@ try {
     $legacyHelpers=$manifestNode.Right.Expression.SafeGetValue()
     $baseline=Join-Path $stage 'baseline.zip'
     $helperNames=@($legacyHelpers.Keys)
-    git -C $root archive --format=zip --output=$baseline v1.5.0 -- $helperNames
-    if($LASTEXITCODE){throw 'The v1.5.0 tag is required for upgrade regression tests'}
+    git -C $root archive --format=zip --output=$baseline 'a57dd293b42acca694d94c47b99b9743cff793cf' -- $helperNames
+    if($LASTEXITCODE){throw 'The 1.5.0 baseline commit is required for upgrade regression tests'}
     $original=Join-Path $stage 'baseline'
     [IO.Compression.ZipFile]::ExtractToDirectory($baseline,$original)
     foreach($variant in 'LF','CRLF','Edited'){
