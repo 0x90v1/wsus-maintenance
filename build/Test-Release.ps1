@@ -37,6 +37,39 @@ try {
     $configSource=Join-Path $stage 'site.json'
     $config|ConvertTo-Json -Depth 20|Set-Content -LiteralPath $configSource -Encoding UTF8
     $installer=Join-Path $stage Install-WsusMaintenance.ps1
+    # Exercise the installer's actual legacy-retirement loop against tagged 1.5 files.
+    # These disposable fixtures never load modules, configure a task or connect to WSUS.
+    $ast=[Management.Automation.Language.Parser]::ParseFile($installer,[ref]$null,[ref]$null)
+    $manifestNode=$ast.Find({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq '$legacyHelpers'},$true)
+    $loop=$ast.Find({param($n) $n -is [Management.Automation.Language.ForEachStatementAst] -and $n.Condition.Extent.Text -eq '$legacyHelpers.Keys'},$true)
+    if(!$manifestNode -or !$loop){throw 'Missing legacy migration code'}
+    $cleanupLoop=[scriptblock]::Create($loop.Extent.Text)
+    $legacyHelpers=$manifestNode.Right.Expression.SafeGetValue()
+    $baseline=Join-Path $stage 'baseline.zip'
+    $helperNames=@($legacyHelpers.Keys)
+    git -C $root archive --format=zip --output=$baseline v1.5.0 -- $helperNames
+    if($LASTEXITCODE){throw 'The v1.5.0 tag is required for upgrade regression tests'}
+    $original=Join-Path $stage 'baseline'
+    [IO.Compression.ZipFile]::ExtractToDirectory($baseline,$original)
+    foreach($variant in 'LF','CRLF','Edited'){
+        & {
+            $root=Join-Path $stage $variant
+            $null=[IO.Directory]::CreateDirectory($root)
+            $previous=@{}
+            $changed=[Collections.Generic.List[string]]::new()
+            foreach($name in $helperNames){
+                $text=[Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $original $name))).Replace("`r`n","`n")
+                if($variant -eq 'CRLF'){$text=$text.Replace("`n","`r`n")}
+                if($variant -eq 'Edited'){$text+="`n# Local customization"}
+                [IO.File]::WriteAllBytes((Join-Path $root $name),[Text.Encoding]::UTF8.GetBytes($text))
+            }
+            . $cleanupLoop
+            $remaining=@(Get-ChildItem -LiteralPath $root -File).Count
+            if($variant -eq 'Edited'){
+                if($changed.Count -or $remaining -ne $helperNames.Count){throw 'Edited helpers were retired'}
+            }elseif($remaining -or $changed.Count -ne $helperNames.Count){throw "Legacy migration failed for $variant"}
+        }
+    }
     $fresh=& $installer -NonInteractive -ConfigPath $configSource -WhatIf
     if($fresh.PreserveConfig -or $fresh.CustomDeclines.Count -or (Test-Path $env:ProgramFiles)){throw 'Fresh plan changed state or enabled declines'}
     $destination=Join-Path $env:ProgramFiles 'WSUS Wartung'
