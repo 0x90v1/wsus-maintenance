@@ -1,9 +1,9 @@
-# Releasing WSUS Maintenance
+﻿# Releasing WSUS Maintenance
 
 Maintainer: Andreas K.
 
 1. Branch from the current `main`. Keep server names, recipients, logs, site configurations and credentials out of commits and examples.
 2. For a script change, bump [VERSION](VERSION) using major.minor.patch. Use a patch for compatible fixes, a minor version for compatible features and a major version for breaking changes. The runtime journal and installer both read this file.
 3. Add a dated entry to the version history in [README.md](README.md). Keep commands, effects, helper names, installer prompts, defaults and examples accurate. Update the template, installer package manifest, file allowlist and regression suite where affected. Preserve upgraded site configurations. Document how absent keys behave.
-4. Run `.\Pruefen.ps1` in 64-bit Windows PowerShell 5.1. Exercise fresh install planning, an existing configuration and any changed failure paths. Record which checks were offline, simulated or live.
+4. Run `.\Test-WsusMaintenance.ps1` in 64-bit Windows PowerShell 5.1. Exercise fresh install planning, an existing configuration and any changed failure paths. Record which checks were offline, simulated or live.
 5. Open a pull request against `main`. Include the version, operator-visible changes, compatibility, test results and any deployment steps. Review the diff and merge. Create an annotated `vMAJOR.MINOR.PATCH` tag on the merged commit after verification. Check the remote branch and tag before announcing a release. Git publication and production rollout are separate operations.
