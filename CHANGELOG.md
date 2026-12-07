@@ -4,6 +4,8 @@
 
 ## 1.6.1 - 2026-12-07
 
+**Release download update (2026-12-07).** The installable ZIP was refreshed with the README from commit `bc4143e`, which removes the standalone upgrade section. All other packaged files match the original release. SHA-256 of the refreshed ZIP: `0c7e447d9f7180a61e4546258aa668c8737cfb54920a945735509a7709ca2c97`.
+
 ### Added
 
 - Release ZIP and SHA-256 generation from a Git commit, Windows PowerShell package tests on pull requests and tags, and a private vulnerability reporting policy.
