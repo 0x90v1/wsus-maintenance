@@ -1,0 +1,30 @@
+name: Windows package checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build and test the release archive
+        run: |
+          $ref = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:GITHUB_SHA }
+          $package = .\build\New-Release.ps1 -Ref $ref -OutputDirectory dist
+          .\build\Test-Release.ps1 -ZipPath $package.Path
+      - name: Retain verified tag artifacts
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: WSUS-Maintenance-${{ github.ref_name }}
+          path: dist/WSUS-Maintenance-v*.zip*
+          if-no-files-found: error

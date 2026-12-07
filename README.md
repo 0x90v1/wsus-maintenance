@@ -38,13 +38,15 @@ On installation, an explicit `-ConfigPath` takes precedence over installed `Wart
 | Decision | Wizard and configuration behavior |
 |---|---|
 | Host and schedule | The wizard detects `HostName` and asks for the certificate DNS name, port (8531), local task time (08:00) and first calendar month (current month). The template uses day 1 and quarter months 1, 4, 7 and 10. |
-| Decline policy | The wizard defaults to no custom filters, a 30-day supersedence age and an approved successor for superseded upgrades. A supplied template already enables several filters, uses zero-day thresholds and disables the successor requirement. Review `Filters`, `Frequency`, `Languages`, `Office`, `Edge` and `DotNet` before applying it. |
+| Decline policy | The wizard and public template start with all custom filters off. The wizard sets a 30-day supersedence age and requires an approved successor for superseded upgrades. The template retains zero-day thresholds and disables the successor requirement. Review these settings before opting into supersedence rules. |
 | Approval and deletion | New settings protect approved updates from custom declines. Native expired and superseded declines and first-run bulk driver deletion default to off. Other cleanup steps still run. `ProtectedKB` and `ExcludeUpgradesFromDelete` govern direct API deletion. |
 | Backup and database | Choose a separate local `BackupDirectory`. The wizard suggests two verified generations, the template one. Configure `SqlTimeoutSeconds`, orphan frequency and batch limits, duplicate-index policy, and shrink frequency and percentage for the site. |
 | Clients and IIS | Template defaults include `ComputerDays=180`, `IncludeDownstream=true`, `SyncHistoryDays=14` and `IisLogDays=7`. Client checks use 24 hours for recent contact, 72 hours for report age and 120 seconds for IIS correlation. `RenameComputers` and `InstallOsTrigger` govern recognized OS descriptions. |
 | Monitoring | The wizard defaults to EventLog with `Mail.Provider` set to `Off`. Optional EventLog+SMTP asks for relay, sender, recipients and frequency. The package also supports MailKit, Graph and Gmail. User-bound credentials require the same Windows identity at runtime. |
 
 For unattended deployment, prepare a private `site.json` from the template with the actual host, endpoint, calendar start and backup directory. The second command installs and registers a live task with that file's rules.
+
+For example, set `Filters.Preview` to `true` in the private JSON file to select preview updates. Install with the reviewed configuration before registering the task. From the installed directory run `.\Invoke-Wsus.ps1 -Mode Tools -Tool Declines` and inspect the update titles and reasons in the generated journal. Both this command and `.\Invoke-Wsus.ps1 -Mode Daily` preview their respective rule sets when invoked without `-Apply`.
 
 ```powershell
 .\Install-WsusMaintenance.ps1 -ConfigPath .\site.json -NonInteractive -WhatIf
@@ -191,6 +193,8 @@ Look in `%ProgramFiles%\WSUS Wartung\Logs` for `<run-id>.json` and `<run-id>.htm
 Live routine runs emit Windows **Application** events from `WSUS Maintenance`. Event `4100` marks the start, `4101` completion (possibly with warnings) and `4102` failure. In Splunk, correlate the host and run ID. Monitor failed and missing scheduled completions separately from native WSUS `SoftwareDistribution.log` errors or a missing service-log feed. Alert recipients and suppression belong in the monitoring system when script mail is off.
 
 ## Upgrading
+
+Release ZIPs contain the installable files listed in [Package.psd1](Package.psd1). In Windows PowerShell, compare `Get-FileHash .\WSUS-Maintenance-v1.6.1.zip -Algorithm SHA256` with the accompanying `.sha256` file before extracting. Instructions for private security reports are in [SECURITY.md](SECURITY.md).
 
 From an extracted package, this command preserves installed `Wartung.json` and the existing task, verifies the copied files, runs offline tests and performs a new audit.
 
