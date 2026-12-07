@@ -1,4 +1,4 @@
-﻿# Autor: Andreas K.
+﻿# Author: Andreas K.
 # Offline-Regressionstests. Keine Anmeldung, kein WSUS, keine Datenbank, keine Aufgabe.
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
@@ -258,4 +258,31 @@ try{
     try{$null=Read-WsusReportingPosts @((Get-Item $w3cFile)) ([datetime]'2026-12-07') ([datetime]'2026-12-08')}catch{$invalid=$_.Exception.Message -like '*W3C-Feld*'}
     Assert-Case 'W3C fehlendes Feld erkennbar' $invalid
 }finally{if([IO.File]::Exists($w3cFile)){[IO.File]::Delete($w3cFile)}}
+$release=([IO.File]::ReadAllText((Join-Path $root 'VERSION'))).Trim()
+$manual=[IO.File]::ReadAllText((Join-Path $root 'README.md'))
+Assert-Case 'Semantic package version' ($release -match '^\d+\.\d+\.\d+$')
+Assert-Case 'README release history' ($manual -match ('(?m)^\| '+[regex]::Escape($release)+' · '))
+foreach($toolName in $allTools){
+    Assert-Case "README tool $toolName" ($manual -match ('(?m)^\| '+[char]96+[regex]::Escape($toolName)+'(?: |'+[char]96+')'))
+}
+foreach($file in $asts.Keys){Assert-Case "Author $file" ([IO.File]::ReadAllText((Join-Path $root $file)) -match '(?m)^# Author: Andreas K\.\s*$')}
+$protected=FakeUpdate 'Preview for Windows 11'
+$protected|Add-Member NoteProperty IsApproved $true
+Assert-Case 'Approved preview protected' (@(Get-DeclineReasons $protected $monthly $cfg ([datetime]::UtcNow)).Count -eq 0)
+$wizard=Import-TestFunction 'Invoke-Wizard'
+& {
+    $write=$false
+    $selected=@(& $wizard)
+    Assert-Case 'Fresh policy skips native declines' ($selected.Count -eq 3 -and !($selected -match 'Decline'))
+    $cfg=[pscustomobject]@{}
+    Assert-Case 'Legacy policy retains native declines' (@(& $wizard).Count -eq 5)
+}
+& {
+    $period='First';$Mode='First';$sequence=[Collections.Generic.List[string]]::new()
+    & $routine
+    Assert-Case 'Fresh first run preserves drivers' ('Treiber-Erstbereinigung' -notin $sequence)
+    $cfg=[pscustomobject]@{};$sequence.Clear()
+    & $routine
+    Assert-Case 'Legacy first run retains driver cleanup' ('Treiber-Erstbereinigung' -in $sequence)
+}
 "OK: $tested lokale Pruefungen, PowerShell $($PSVersionTable.PSVersion)"

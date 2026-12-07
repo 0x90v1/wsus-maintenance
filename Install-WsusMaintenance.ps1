@@ -1,0 +1,166 @@
+﻿#requires -Version 5.1
+# Author: Andreas K.
+<#
+.SYNOPSIS
+Installs or upgrades the complete local WSUS Maintenance package.
+.DESCRIPTION
+Fresh interactive installs ask for site settings and explicit decline rules.
+Use -ConfigPath for unattended installs. Upgrades preserve Wartung.json unless
+you explicitly supply a replacement. Task registration is opt-in.
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [string]$ConfigPath,
+    [switch]$RegisterTask,
+    [switch]$NonInteractive
+)
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Betrieb.ps1')
+$root=Join-Path $env:ProgramFiles 'WSUS Wartung'
+$configFile=Join-Path $root 'Wartung.json'
+$package=@('VERSION','LICENSE','README.md','CONTRIBUTING.md','.gitignore','Install-WsusMaintenance.ps1','Invoke-Wsus.ps1',
+    'Get-WsusLog.ps1','Betrieb.ps1','Datenbank.ps1','Regeln.ps1','Pruefen.ps1','Wartung.example.json')
+function Read-Answer([string]$Prompt,[string]$Default){
+    $answer=Read-Host "$Prompt [$Default]"
+    if([string]::IsNullOrWhiteSpace($answer)){return $Default}
+    $answer.Trim()
+}
+function New-SiteConfig {
+    $cfg=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot 'Wartung.example.json')|ConvertFrom-Json
+    $cfg.HostName=$env:COMPUTERNAME
+    $cfg.Fqdn=Read-Answer 'DNS name on the WSUS HTTPS certificate' ([Net.Dns]::GetHostEntry($env:COMPUTERNAME).HostName)
+    $cfg.TlsPort=[int](Read-Answer 'WSUS HTTPS port' '8531')
+    $cfg.BackupDirectory=Read-Answer 'Local WID backup directory' (Join-Path $env:SystemDrive 'WSUS Backups')
+    $cfg.KeepBackups=[int](Read-Answer 'Verified backup generations to retain' '2')
+    $cfg.TaskTime=Read-Answer 'Daily start time (local HH:mm)' $cfg.TaskTime
+    $cfg.CalendarStartMonth=Read-Answer 'First calendar month to maintain (yyyy-MM)' (Get-Date -Format yyyy-MM)
+    $keys=@($cfg.Filters.PSObject.Properties.Name)
+    Write-Host ('Available custom decline rules: '+($keys -join ', '))
+    $answer=Read-Answer 'Rules to enable (comma-separated exact names or none)' 'none'
+    if($answer -ieq 'none'){$selected=@()}else{$selected=@($answer.Split(',')|ForEach-Object {$_.Trim()})}
+    foreach($key in $selected){if($key -notin $keys){throw "Unknown decline rule: $key"}}
+    foreach($key in $keys){$cfg.Filters.$key=$key -in $selected}
+    $cfg.SupersededDays=[int](Read-Answer 'Minimum age in days for custom superseded update rules' '30')
+    $cfg.SupersededDefinitionDays=$cfg.SupersededDays
+    $cfg.SupersededUpgradeDays=$cfg.SupersededDays
+    $cfg.RequireApprovedSuccessor=$true
+    $cfg.ClientReportMaxAgeHours=[int](Read-Answer 'Warn after how many hours without a status report from a recently active client?' '72')
+    $channel=Read-Answer 'Notification channel (EventLog or EventLog+SMTP)' 'EventLog'
+    if($channel -eq 'EventLog+SMTP'){
+        $cfg.Mail.Provider='SMTP'
+        $cfg.Mail.Server=Read-Answer 'SMTP relay DNS name' ''
+        $cfg.Mail.Port=[int](Read-Answer 'SMTP port with STARTTLS' '587')
+        $cfg.Mail.From=([Net.Mail.MailAddress]::new((Read-Answer 'Sender address' ''))).Address
+        $recipients=Read-Answer 'Report recipients (comma-separated addresses)' ''
+        $cfg.Mail.To=@($recipients.Split(',')|ForEach-Object {([Net.Mail.MailAddress]::new($_.Trim())).Address})
+        $cfg.Mail.Frequency=Read-Answer 'Report frequency (Daily or Weekly)' 'Weekly'
+        if(!$cfg.Mail.Server -or $cfg.Mail.Port -lt 1 -or $cfg.Mail.Port -gt 65535 -or $cfg.Mail.Frequency -notin 'Daily','Weekly'){throw 'Invalid SMTP settings'}
+    }elseif($channel -ne 'EventLog'){throw 'Choose EventLog or EventLog+SMTP'}
+    Write-Host 'Application event 4102 reports failures. 4101 includes warnings. Configure monitoring recipients, repeats and missing-run alerts in your monitoring system.'
+    $cfg
+}
+function Test-SiteConfig($site){
+    $template=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Wartung.example.json') -Encoding UTF8 -Raw|ConvertFrom-Json
+    foreach($key in $template.PSObject.Properties.Name){
+        if($key -in 'NativeDeclineExpired','NativeDeclineSuperseded','ProtectApprovedUpdates','FirstDriverCleanup'){continue}
+        if(!$site.PSObject.Properties[$key]){throw "Configuration key missing: $key"}
+    }
+    if($site.HostName -ine $env:COMPUTERNAME -or [uri]::CheckHostName([string]$site.Fqdn) -ne 'Dns' -or
+       $site.TlsPort -lt 1 -or $site.TlsPort -gt 65535 -or $site.KeepBackups -lt 1 -or
+       $site.ClientReportMaxAgeHours -lt 1 -or $site.SupersededDays -lt 0){throw 'Check local host, TLS endpoint, retention and thresholds'}
+    $null=[datetime]::ParseExact([string]$site.TaskTime,'HH:mm',[cultureinfo]::InvariantCulture)
+    $null=[datetime]::ParseExact([string]$site.CalendarStartMonth,'yyyy-MM',[cultureinfo]::InvariantCulture)
+    $backup=Get-RegularDirectory $site.BackupDirectory
+    if($backup -ieq $root -or $backup.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase) -or
+       $root.StartsWith($backup+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Use a separate backup directory'}
+}
+if($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess){throw 'Use 64-bit Windows PowerShell 5.1'}
+foreach($name in $package){
+    $file=Get-Item -LiteralPath (Join-Path $PSScriptRoot $name)
+    if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid package file: $name"}
+}
+$null=Get-RegularDirectory $root
+$existing=Test-Path -LiteralPath $configFile
+if((Test-Path -LiteralPath $root) -and !$existing){
+    $unexpected=@(Get-ChildItem -LiteralPath $root -Force|Where-Object {
+        $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $_.Name -notmatch '^\d{8}-\d{6}-[a-f0-9]{32}\.(json|html|pdf|txt)$'
+    })
+    if($unexpected.Count){throw 'Destination contains existing files without a site configuration. Run setup from an extracted source directory outside Program Files.'}
+}
+if($ConfigPath -or $existing){
+    $configSource=if($ConfigPath){$ConfigPath}else{$configFile}
+    $item=Get-Item -LiteralPath $configSource
+    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Configuration is a link'}
+    $configBytes=[IO.File]::ReadAllBytes($item.FullName)
+    $cfg=Get-Content -LiteralPath $item.FullName -Encoding UTF8 -Raw|ConvertFrom-Json
+}else{
+    if($NonInteractive){throw 'Fresh unattended installations require -ConfigPath'}
+    $cfg=New-SiteConfig
+    $configBytes=[Text.UTF8Encoding]::new($false).GetBytes(($cfg|ConvertTo-Json -Depth 20))
+}
+Test-SiteConfig $cfg
+$plan=[pscustomobject]@{Destination=$root;Version=([IO.File]::ReadAllText((Join-Path $PSScriptRoot VERSION))).Trim()
+    Server=$cfg.Fqdn;Backup=$cfg.BackupDirectory;Keep=$cfg.KeepBackups;Start=$cfg.TaskTime;RegisterTask=[bool]$RegisterTask
+    PreserveConfig=($existing -and !$ConfigPath);CustomDeclines=@(foreach($rule in $cfg.Filters.PSObject.Properties){if($rule.Value){$rule.Name}})
+    NativeExpired=($cfg.NativeDeclineExpired -ne $false);NativeSuperseded=($cfg.NativeDeclineSuperseded -ne $false)
+    ProtectApproved=($cfg.ProtectApprovedUpdates -eq $true);FirstDriverCleanup=($cfg.FirstDriverCleanup -ne $false);Mail=$cfg.Mail.Provider}
+$plan
+if(!$PSCmdlet.ShouldProcess($root,'Install WSUS Maintenance and validate the site with Audit')){return}
+$principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Start PowerShell as administrator'}
+foreach($module in 'WebAdministration','UpdateServices','ScheduledTasks'){
+    if(!(Get-Module -ListAvailable -Name $module)){throw "Missing prerequisite: $module"}
+}
+$setup=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Update Services\Server\Setup'
+if($setup.SqlDatabaseName -ine 'SUSDB' -or $setup.SqlServerName -notlike '*MICROSOFT##WID*'){throw 'Local WSUS with WID/SUSDB is required'}
+$mutex=[Threading.Mutex]::new($false,'Global\WsusMaintenance.Run')
+$locked=$false
+$previous=@{}
+$changed=[Collections.Generic.List[string]]::new()
+function Write-AtomicFile([string]$Path,[byte[]]$Bytes){
+    $temp=$Path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    try{
+        [IO.File]::WriteAllBytes($temp,$Bytes)
+        if([IO.File]::Exists($Path)){[IO.File]::Replace($temp,$Path,[System.Management.Automation.Language.NullString]::Value)}
+        else{[IO.File]::Move($temp,$Path)}
+    }finally{if([IO.File]::Exists($temp)){[IO.File]::Delete($temp)}}
+}
+try{
+    try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
+    if(!$locked){throw 'Another maintenance or installation is running'}
+    $null=Get-PrivateReportDirectory $root
+    if(!$existing -and (Test-Path -LiteralPath $configFile)){throw 'Configuration appeared during setup. Retry to preserve it.'}
+    foreach($name in @($package)+@('Wartung.json')){
+        $dest=Join-Path $root $name
+        if(Test-Path -LiteralPath $dest){
+            $f=Get-Item -LiteralPath $dest -Force
+            if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid destination: $name"}
+        }
+        if($name -eq 'Wartung.json'){
+            if($plan.PreserveConfig){
+                if([Convert]::ToBase64String([IO.File]::ReadAllBytes($dest)) -cne [Convert]::ToBase64String($configBytes)){throw 'Site settings changed during setup; retry'}
+                continue
+            }
+            $bytes=$configBytes
+        }else{$bytes=[IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $name))}
+        if([IO.File]::Exists($dest)){$previous[$name]=[IO.File]::ReadAllBytes($dest)}
+        Write-AtomicFile $dest $bytes
+        $changed.Add($name)
+        if([Convert]::ToBase64String([IO.File]::ReadAllBytes($dest)) -cne [Convert]::ToBase64String($bytes)){throw "Verification failed: $name"}
+    }
+    & (Join-Path $root 'Pruefen.ps1')
+    $entry=Join-Path $root 'Invoke-Wsus.ps1'
+    & $entry -Mode Audit
+    if($RegisterTask){& $entry -Mode InstallTask -Apply -Confirm:$false}
+}catch{
+    foreach($name in $changed){
+        $dest=Join-Path $root $name
+        if($previous.ContainsKey($name)){Write-AtomicFile $dest $previous[$name]}
+        elseif([IO.File]::Exists($dest)){[IO.File]::Delete($dest)}
+    }
+    throw
+}finally{
+    if($locked){$mutex.ReleaseMutex()}
+    $mutex.Dispose()
+}

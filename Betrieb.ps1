@@ -1,4 +1,4 @@
-﻿# Autor: Andreas K.
+﻿# Author: Andreas K.
 function Get-RegularDirectory([string]$Path,[switch]$Create) {
     if($Path -notmatch '^[A-Za-z]:\\' -or $Path -match '(^|\\)\.\.?($|\\)'){throw "Lokaler absoluter Pfad erforderlich: $Path"}
     $full=[IO.Path]::GetFullPath($Path).TrimEnd('\')
