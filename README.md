@@ -2,9 +2,11 @@
 
 Maintain a standalone HTTPS WSUS server and its local Windows Internal Database (WID) with Windows PowerShell. The installer audits the site. The operator chooses when to enable live maintenance and which update families may be declined.
 
-[Quick start](#quick-start) · [Prerequisites](#prerequisites) · [Configuration](#configuration) · [Modes and parameters](#modes-and-parameters) · [Tool reference](#tool-reference) · [Reports and troubleshooting](#reports-and-troubleshooting) · [Upgrading](#upgrading) · [Version history](#version-history)
+[Quick start](#quick-start) · [Prerequisites](#prerequisites) · [Configuration](#configuration) · [Modes and parameters](#modes-and-parameters) · [Tool reference](#tool-reference) · [Reports and troubleshooting](#reports-and-troubleshooting) · [Version history](#version-history)
 
 ## Quick start
+
+Before extracting the release ZIP, compare its SHA-256 with the accompanying checksum file. For v1.6.1, run `Get-FileHash .\WSUS-Maintenance-v1.6.1.zip -Algorithm SHA256` in Windows PowerShell. The package contents are listed in [Package.psd1](Package.psd1).
 
 On the WSUS server, open **64-bit Windows PowerShell 5.1** in the extracted package directory. This first command validates the package and configuration and prints an installation plan. On a fresh site it prompts for settings. It exits before copying files, creating directories, running tests or an audit, or registering a task.
 
@@ -192,31 +194,10 @@ Look in `%ProgramFiles%\WSUS Wartung\Logs` for `<run-id>.json` and `<run-id>.htm
 
 Live routine runs emit Windows **Application** events from `WSUS Maintenance`. Event `4100` marks the start, `4101` completion (possibly with warnings) and `4102` failure. In Splunk, correlate the host and run ID. Monitor failed and missing scheduled completions separately from native WSUS `SoftwareDistribution.log` errors or a missing service-log feed. Alert recipients and suppression belong in the monitoring system when script mail is off.
 
-## Upgrading
-
-Release ZIPs contain the installable files listed in [Package.psd1](Package.psd1). In Windows PowerShell, compare `Get-FileHash .\WSUS-Maintenance-v1.6.1.zip -Algorithm SHA256` with the accompanying `.sha256` file before extracting. Instructions for private security reports are in [SECURITY.md](SECURITY.md).
-
-From an extracted package, this command preserves installed `Wartung.json` and the existing task, verifies the copied files, runs offline tests and performs a new audit.
-
-```powershell
-.\Install-WsusMaintenance.ps1 -NonInteractive
-```
-
-From 1.5, setup moves recognized run files, pending delivery markers and the historical import receipt into `Logs`. Keep the journals that establish completed months and quarters. Update any explicit reader `-Path` or external file collector that previously pointed at the script directory.
-
-| Previous helper | Current helper |
-|---|---|
-| `Betrieb.ps1` | [WsusOperations.ps1](WsusOperations.ps1) |
-| `Datenbank.ps1` | [WsusDatabase.ps1](WsusDatabase.ps1) |
-| `Regeln.ps1` | [WsusRules.ps1](WsusRules.ps1) |
-| `Pruefen.ps1` | [Test-WsusMaintenance.ps1](Test-WsusMaintenance.ps1) |
-
-Update direct helper references. Setup retires matching, unmodified 1.5 helpers and warns about locally modified copies. The scheduled entry point remains [Invoke-Wsus.ps1](Invoke-Wsus.ps1). On older configurations, absent `NativeDeclineExpired`, `NativeDeclineSuperseded` or `FirstDriverCleanup` keys retain their enabled behavior. An absent `ProtectApprovedUpdates` retains the previous custom-decline policy. Set these keys explicitly to adopt the newer defaults.
-
 ## Version history
 
 See the [changelog](CHANGELOG.md) for changes in each release.
 
 ## Project
 
-Andreas K. maintains this project under the [MIT License](LICENSE). See [Contributing and releases](CONTRIBUTING.md) for the release process. The [installer](Install-WsusMaintenance.ps1), [journal reader](Get-WsusLog.ps1) and [version file](VERSION) are included in the package.
+Andreas K. maintains this project under the [MIT License](LICENSE). See [Contributing and releases](CONTRIBUTING.md) for the release process. The [installer](Install-WsusMaintenance.ps1), [journal reader](Get-WsusLog.ps1) and [version file](VERSION) are included in the package. See the [security policy](SECURITY.md) to report a vulnerability privately.
