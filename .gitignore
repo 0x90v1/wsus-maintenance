@@ -1,6 +1,7 @@
 *
 !.gitignore
 !README.md
+!CHANGELOG.md
 !Invoke-Wsus.ps1
 !Get-WsusLog.ps1
 !WsusOperations.ps1
