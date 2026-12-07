@@ -1,8 +1,24 @@
 ﻿#requires -Version 5.1
 # Author: Andreas K.
+<#
+.SYNOPSIS
+Reads WSUS maintenance journals and summarizes run status, warnings and errors.
+.PARAMETER Path
+Directory containing run-ID JSON files. Defaults to Logs beside this script.
+.PARAMETER Since
+Include runs starting at or after this time. Unreadable journals stay visible.
+.PARAMETER Mode
+Match the recorded maintenance mode, for example Scheduled or Audit.
+.PARAMETER ProblemsOnly
+Show incomplete or failed runs, unreadable journals and runs with warnings.
+.PARAMETER LiveOnly
+Select runs that applied changes. Unreadable journals stay visible.
+.EXAMPLE
+.\Get-WsusLog.ps1 -LiveOnly -Mode Scheduled -ProblemsOnly
+#>
 [CmdletBinding()]
 param(
-    [string]$Path=$PSScriptRoot,
+    [string]$Path=(Join-Path $PSScriptRoot 'Logs'),
     [datetimeoffset]$Since=[datetimeoffset]::MinValue,
     [string]$Mode,
     [switch]$ProblemsOnly,

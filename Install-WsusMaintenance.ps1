@@ -15,11 +15,11 @@ param(
     [switch]$NonInteractive
 )
 $ErrorActionPreference='Stop'
-. (Join-Path $PSScriptRoot 'Betrieb.ps1')
+. (Join-Path $PSScriptRoot 'WsusOperations.ps1')
 $root=Join-Path $env:ProgramFiles 'WSUS Wartung'
 $configFile=Join-Path $root 'Wartung.json'
 $package=@('VERSION','LICENSE','README.md','CONTRIBUTING.md','.gitignore','Install-WsusMaintenance.ps1','Invoke-Wsus.ps1',
-    'Get-WsusLog.ps1','Betrieb.ps1','Datenbank.ps1','Regeln.ps1','Pruefen.ps1','Wartung.example.json')
+    'Get-WsusLog.ps1','WsusOperations.ps1','WsusDatabase.ps1','WsusRules.ps1','Test-WsusMaintenance.ps1','Wartung.example.json')
 function Read-Answer([string]$Prompt,[string]$Default){
     $answer=Read-Host "$Prompt [$Default]"
     if([string]::IsNullOrWhiteSpace($answer)){return $Default}
@@ -118,6 +118,14 @@ $mutex=[Threading.Mutex]::new($false,'Global\WsusMaintenance.Run')
 $locked=$false
 $previous=@{}
 $changed=[Collections.Generic.List[string]]::new()
+$movedReports=[Collections.Generic.List[string]]::new()
+# Only retire exact, unmodified helpers from the previous release.
+$legacyHelpers=@{
+    'Betrieb.ps1'='0FBB8DF1077FEE2390C330B52BA4C7FC5FC79E8A2A3B963EEBB023EE5F6D42E2'
+    'Datenbank.ps1'='401F381032F134AC0AFDE2D1B7F069EEE05F084707AFDB1B8C75B7638B01C222'
+    'Regeln.ps1'='7B03451F5D85A475438BB7F4EBE5FFD291740FB8B59208F3CFF5046D24B2766C'
+    'Pruefen.ps1'='79B472EE9B2F6DFD1C42B88A40856451AF36608321B0AB5CA12A684B3C33EFAA'
+}
 function Write-AtomicFile([string]$Path,[byte[]]$Bytes){
     $temp=$Path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
     try{
@@ -129,7 +137,7 @@ function Write-AtomicFile([string]$Path,[byte[]]$Bytes){
 try{
     try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
     if(!$locked){throw 'Another maintenance or installation is running'}
-    $null=Get-PrivateReportDirectory $root
+    $logs=Get-PrivateReportDirectory $root
     if(!$existing -and (Test-Path -LiteralPath $configFile)){throw 'Configuration appeared during setup. Retry to preserve it.'}
     foreach($name in @($package)+@('Wartung.json')){
         $dest=Join-Path $root $name
@@ -149,11 +157,35 @@ try{
         $changed.Add($name)
         if([Convert]::ToBase64String([IO.File]::ReadAllBytes($dest)) -cne [Convert]::ToBase64String($bytes)){throw "Verification failed: $name"}
     }
-    & (Join-Path $root 'Pruefen.ps1')
+    # Move existing run families together while the shared mutex excludes writers.
+    # Audit needs the historical journals to select the correct calendar period.
+    foreach($file in Get-ChildItem -LiteralPath $root -Force){
+        if($file.Name -notmatch '^(?:history-import-v1\.json|\d{8}-\d{6}-[0-9a-f]{32}\.(?:json|html|pdf|txt|pending))$'){continue}
+        if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid report: $($file.Name)"}
+        [IO.File]::Move($file.FullName,(Join-Path $logs $file.Name))
+        $movedReports.Add($file.Name)
+    }
+    foreach($name in $legacyHelpers.Keys){
+        $dest=Join-Path $root $name
+        if(!(Test-Path -LiteralPath $dest)){continue}
+        $f=Get-Item -LiteralPath $dest -Force
+        if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+           (Get-FileHash -LiteralPath $dest).Hash -ne $legacyHelpers[$name]){
+            Write-Warning "Preserving locally modified legacy helper: $name"
+            continue
+        }
+        $previous[$name]=[IO.File]::ReadAllBytes($dest)
+        [IO.File]::Delete($dest)
+        $changed.Add($name)
+    }
+    & (Join-Path $root 'Test-WsusMaintenance.ps1')
     $entry=Join-Path $root 'Invoke-Wsus.ps1'
     & $entry -Mode Audit
     if($RegisterTask){& $entry -Mode InstallTask -Apply -Confirm:$false}
 }catch{
+    foreach($name in $movedReports){
+        [IO.File]::Move((Join-Path $logs $name),(Join-Path $root $name))
+    }
     foreach($name in $changed){
         $dest=Join-Path $root $name
         if($previous.ContainsKey($name)){Write-AtomicFile $dest $previous[$name]}

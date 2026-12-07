@@ -1,5 +1,16 @@
 ﻿#requires -Version 5.1
 # Author: Andreas K.
+<#
+.SYNOPSIS
+Audits or maintains the local WSUS server using its private site configuration.
+.DESCRIPTION
+Audit previews changes. Scheduled selects the next due period from the run
+history in Logs. Live runs require -Apply. JSON and HTML share the same run ID.
+.EXAMPLE
+.\Invoke-Wsus.ps1 -Mode Audit
+.EXAMPLE
+.\Invoke-Wsus.ps1 -Mode Tools -Tool ClientReports
+#>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [ValidateSet('Audit','First','Scheduled','Daily','Monthly','Quarterly','Tools','InstallTask','RemoveTask')]
@@ -20,9 +31,9 @@ $taskName='WSUS Wartung'
 $oldTask='WSUS Automated Maintenance'
 $packageRoot=$PSScriptRoot
 $cfg=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $packageRoot 'Wartung.json')|ConvertFrom-Json
-. (Join-Path $packageRoot 'Regeln.ps1')
-. (Join-Path $packageRoot 'Datenbank.ps1')
-. (Join-Path $packageRoot 'Betrieb.ps1')
+. (Join-Path $packageRoot 'WsusRules.ps1')
+. (Join-Path $packageRoot 'WsusDatabase.ps1')
+. (Join-Path $packageRoot 'WsusOperations.ps1')
 if(!$cfg.HostName -or $cfg.HostName -ine $env:COMPUTERNAME){throw 'HostName in Wartung.json muss dem lokalen Server entsprechen.'}
 if(!$cfg.Fqdn -or !$cfg.CalendarStartMonth -or !$cfg.BackupDirectory){throw 'Fqdn, CalendarStartMonth und BackupDirectory in Wartung.json setzen.'}
 if($PSVersionTable.PSEdition -eq 'Core' -or ![Environment]::Is64BitProcess){throw '64-Bit Windows PowerShell 5.1 verwenden.'}
@@ -100,9 +111,10 @@ function Register-Maintenance {
     $trusted=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     $acl=Get-Acl -LiteralPath $dest
     if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted){throw "Installationsordner hat keinen administrativen Besitzer: $dest"}
+    $trustedWriters=$trusted+@('S-1-3-0')+@(Get-LocalAdministratorSid)
     $writeMask=[int]([Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership')
     foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
-        if($ace.AccessControlType -eq 'Allow' -and ([int]$ace.FileSystemRights -band $writeMask) -and $ace.IdentityReference.Value -notin ($trusted+@('S-1-3-0'))){
+        if($ace.AccessControlType -eq 'Allow' -and ([int]$ace.FileSystemRights -band $writeMask) -and $ace.IdentityReference.Value -notin $trustedWriters){
             throw "Schreibrecht fuer $($ace.IdentityReference) im Installationsordner $dest"
         }
     }
@@ -112,7 +124,7 @@ function Register-Maintenance {
     $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit ([timespan]::Zero)
     $principal=if($TaskCredential){New-ScheduledTaskPrincipal -UserId $TaskCredential.UserName -LogonType Password -RunLevel Highest}
                else{New-ScheduledTaskPrincipal -UserId SYSTEM -LogonType ServiceAccount -RunLevel Highest}
-    $task=New-ScheduledTask -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Lokale WSUS-Wartung und Verifikation'
+    $task=New-ScheduledTask -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Local WSUS maintenance and verification'
     $task.Author='Andreas K.'
     $disabled=$false
     try{
@@ -427,32 +439,32 @@ function Switch-OsLabelTrigger {
 function Invoke-Routine {
     $monthly=$period -in 'First','Monthly','Quarterly'
     $quarter=$period -eq 'Quarterly'
-    if($monthly){Step 'SUSDB-Sicherung' {Backup-SusDatabase}}
-    if($period -eq 'First'){Step 'SQL-Optimierungen' {Install-SqlOptimization}}
-    if($monthly){Step 'Doppelte Indizes' {Find-DuplicateIndexes}}
-    if($period -eq 'First' -and $cfg.FirstDriverCleanup -ne $false){Step 'Treiber-Erstbereinigung' {Remove-Declined -AllDrivers}}
+    if($monthly){Step 'SUSDB backup' {Backup-SusDatabase}}
+    if($period -eq 'First'){Step 'SQL optimizations' {Install-SqlOptimization}}
+    if($monthly){Step 'Duplicate indexes' {Find-DuplicateIndexes}}
+    if($period -eq 'First' -and $cfg.FirstDriverCleanup -ne $false){Step 'Initial driver cleanup' {Remove-Declined -AllDrivers}}
     if($quarter){
-        Step 'Abgelehnte Treiber' {Remove-Declined -DriversOnly}
-        Step 'Abgelehnte Updates' {Remove-Declined}
+        Step 'Declined drivers' {Remove-Declined -DriversOnly}
+        Step 'Declined updates' {Remove-Declined}
     }
-    Step 'Updates ablehnen' {Invoke-Declines}
-    Step 'Synchronisationshistorie' {Remove-SyncHistory}
-    Step 'Computerregistrierungen' {Remove-InactiveComputer}
-    if($cfg.RenameComputers){Step 'OS-Beschriftung' {
+    Step 'Decline updates' {Invoke-Declines}
+    Step 'Synchronization history' {Remove-SyncHistory}
+    Step 'Computer registrations' {Remove-InactiveComputer}
+    if($cfg.RenameComputers){Step 'OS labels' {
         if($period -eq 'First' -and $write -and $TakeOver){Switch-OsLabelTrigger}else{Update-OsLabels}
     }}
     $calendar=$Mode -in 'Scheduled','Audit'
     $orphansDue=if($cfg.OrphanFrequency -eq 'Daily'){$calendar -or $period -eq 'Daily'}else{$period -in 'Monthly','Quarterly'}
-    if($cfg.CleanOrphans -and $orphansDue){Step 'Verwaiste Daten' {Invoke-RowCleanup 'tbPrerequisiteDependency' 'p' $orphanWhere -Maximum $cfg.OrphanMaxRows}}
+    if($cfg.CleanOrphans -and $orphansDue){Step 'Orphaned data' {Invoke-RowCleanup 'tbPrerequisiteDependency' 'p' $orphanWhere -Maximum $cfg.OrphanMaxRows}}
     if($monthly){
-        Step 'Neue Produkte und Klassifikationen' {Get-NewCategories}
-        Step 'IIS-Protokolle' {Remove-OldIisLogs}
+        Step 'New products and classifications' {Get-NewCategories}
+        Step 'IIS log retention' {Remove-OldIisLogs}
     }
     Step 'WSUS Cleanup Wizard' {Invoke-Wizard}
     $shrinkDue=$period -eq $cfg.ShrinkFrequency -or ($calendar -and $quarter -and $cfg.ShrinkFrequency -eq 'Monthly')
-    if($shrinkDue){Step 'SQL-Dateigroessen' {Resize-SusDatabase}}
-    Step 'Indexwartung und Statistiken' {Update-SqlIndexes}
-    Step 'Datenbankkennzahlen' {Get-Stats}
+    if($shrinkDue){Step 'SQL file sizes' {Resize-SusDatabase}}
+    Step 'Index maintenance and statistics' {Update-SqlIndexes}
+    Step 'Database metrics' {Get-Stats}
 }
 
 function Open-SusConnection {
@@ -541,7 +553,7 @@ try{
         $plan=Get-WsusCalendarPlan $cfg $today $first $history
         $period=$plan.Period
         $run.CalendarDue=$plan.DueMonth
-        Step 'Kalenderentscheidung' {
+        Step 'Maintenance calendar' {
             $plan
             if($SimulateMissed){
                 $record=[ordered]@{Host=$cfg.HostName;Mode='Scheduled';Period=$plan.Period;Apply=$true;StartUTC=$today.ToUniversalTime();EndUTC=$today.ToUniversalTime();CalendarDue=$plan.DueMonth;State='Failed'}
@@ -554,9 +566,9 @@ try{
     }
     if($Mode -eq 'Tools'){$period='Monthly'}
     $run.Period=$period
-    if($Mode -eq 'InstallTask'){Step 'Aufgabeninstallation' {Register-Maintenance}}
+    if($Mode -eq 'InstallTask'){Step 'Register scheduled task' {Register-Maintenance}}
     elseif($Mode -eq 'RemoveTask'){
-        Step 'Eigene Aufgabe entfernen' {if($write -and (Get-TaskExact $taskName)){Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false};$taskName}
+        Step 'Remove maintenance task' {if($write -and (Get-TaskExact $taskName)){Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false};$taskName}
     }else{
         Import-Module WebAdministration -ErrorAction Stop
         $old=Get-TaskExact $oldTask
@@ -564,7 +576,7 @@ try{
         $backupOnly=$Mode -eq 'Tools' -and $Tool -eq 'Backup'
         if($write -and $changesWsus -and $old -and ($old.State -eq 'Running' -or ($old.Settings.Enabled -and !$backupOnly))){throw 'Bestehende WSUS-Wartung aktiv. Uebernahme noch ausstehend.'}
         if($write -and $Mode -in 'First','Daily','Monthly','Quarterly','Scheduled'){
-            Step 'WID und WsusPool' {
+            Step 'WID and WsusPool' {
                 $wid=Get-Service 'MSSQL$MICROSOFT##WID'
                 if($wid.Status -ne 'Running'){Start-Service -InputObject $wid}
                 if((Get-WebAppPoolState WsusPool).Value -ne 'Started'){Start-WebAppPool WsusPool}
@@ -587,12 +599,12 @@ try{
                 if($write -and $wsus.GetConfiguration().IsReplicaServer){throw 'Schreibmodus fuer diesen Standalone-Server vorgesehen'}
             }
             if($Mode -eq 'Tools'){
-                if($write -and ($Tool -in 'Optimize','DuplicateIndexes','BrokenRevisions','Detectoids','Orphans','NonDssGroups','FixNonDssUpdate','RepairDB','RemoveProduct','RemoveOwnIndexes','RemoveOsTrigger','ResetOsLabels','Drivers','DeclinedFiles','Shrink','CleanEsdFiles','Retire' -or ($Tool -eq 'OsLabels' -and $TakeOver))){Step 'Sicherung vor Einzeloperation' {Backup-SusDatabase}}
+                if($write -and ($Tool -in 'Optimize','DuplicateIndexes','BrokenRevisions','Detectoids','Orphans','NonDssGroups','FixNonDssUpdate','RepairDB','RemoveProduct','RemoveOwnIndexes','RemoveOsTrigger','ResetOsLabels','Drivers','DeclinedFiles','Shrink','CleanEsdFiles','Retire' -or ($Tool -eq 'OsLabels' -and $TakeOver))){Step 'Backup before tool operation' {Backup-SusDatabase}}
                 Step $Tool {Invoke-SelectedTool}
             }else{
-                Step 'Systempruefung' {Get-Health}
-                Step 'Clientberichte und IIS-Zugriffslog' {Get-WsusReportingHealth}
-                Step 'Letzte Upstream-Synchronisation und Plattenplatz' {Get-SyncAndStorage}
+                Step 'System health' {Get-Health}
+                Step 'Client reports and IIS access logs' {Get-WsusReportingHealth}
+                Step 'Last upstream synchronization and free disk space' {Get-SyncAndStorage}
                 if($write -and $cfg.RenameComputers -and !($period -eq 'First' -and $TakeOver)){
                     $legacyTrigger=Invoke-Db "SELECT name FROM sys.triggers WHERE parent_id=OBJECT_ID('dbo.tbComputerTargetDetail') AND is_disabled=0 AND name LIKE N'AJTek%'" -Rows
                     if($legacyTrigger){throw 'Aktiver bisheriger OS-Trigger: zuerst Tools -Tool OsLabels -Apply -TakeOver ausfuehren.'}
