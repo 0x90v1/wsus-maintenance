@@ -4,6 +4,8 @@
 
 ## 1.6.1 - 2026-12-07
 
+**Release download update (2026-12-07).** The installable ZIP includes the revised README and credits Andreas K. throughout the package. Verify it with the checksum file attached to this release.
+
 ### Added
 
 - Release ZIP and SHA-256 generation from a Git commit, Windows PowerShell package tests on pull requests and tags, and a private vulnerability reporting policy.
