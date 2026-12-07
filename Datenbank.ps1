@@ -1,4 +1,4 @@
-﻿# Autor: Andreas Klaus
+﻿# Author: Andreas Klaus
 # Alle SQL-Aufrufe nutzen dieselbe lokale, integrierte Verbindung zur verifizierten SUSDB.
 function Invoke-Db([string]$Sql,[hashtable]$Parameters=@{},[switch]$Rows) {
     $command=$connection.CreateCommand()

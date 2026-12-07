@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-# Autor: Andreas Klaus
+# Author: Andreas Klaus
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [ValidateSet('Audit','First','Scheduled','Daily','Monthly','Quarterly','Tools','InstallTask','RemoveTask')]
@@ -15,7 +15,7 @@ param(
     [ValidateSet('Monthly','Quarterly')][string]$SimulateMissed
 )
 $ErrorActionPreference='Stop'
-$version='1.4.0'
+$version=[version]::Parse(([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'VERSION'))).Trim()).ToString()
 $taskName='WSUS Wartung'
 $oldTask='WSUS Automated Maintenance'
 $packageRoot=$PSScriptRoot
@@ -178,6 +178,8 @@ function Invoke-Wizard([string]$Only) {
         default {'DeclineSupersededUpdates','DeclineExpiredUpdates','CleanupObsoleteUpdates','CompressUpdates','CleanupUnneededContentFiles'}
     }
     foreach($action in $actions){
+        if(($action -eq 'DeclineExpiredUpdates' -and $cfg.NativeDeclineExpired -eq $false) -or
+           ($action -eq 'DeclineSupersededUpdates' -and $cfg.NativeDeclineSuperseded -eq $false)){continue}
         if(!$write){"Geplanter WSUS-Cleanup-Schritt: $action";continue}
         # Each native web request has its own timeout. Re-evaluate the current
         # catalog on every call so committed work survives a later retry.
@@ -428,7 +430,7 @@ function Invoke-Routine {
     if($monthly){Step 'SUSDB-Sicherung' {Backup-SusDatabase}}
     if($period -eq 'First'){Step 'SQL-Optimierungen' {Install-SqlOptimization}}
     if($monthly){Step 'Doppelte Indizes' {Find-DuplicateIndexes}}
-    if($period -eq 'First'){Step 'Treiber-Erstbereinigung' {Remove-Declined -AllDrivers}}
+    if($period -eq 'First' -and $cfg.FirstDriverCleanup -ne $false){Step 'Treiber-Erstbereinigung' {Remove-Declined -AllDrivers}}
     if($quarter){
         Step 'Abgelehnte Treiber' {Remove-Declined -DriversOnly}
         Step 'Abgelehnte Updates' {Remove-Declined}

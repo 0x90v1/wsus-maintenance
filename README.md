@@ -2,20 +2,17 @@
 
 A PowerShell toolkit for maintaining a standalone, HTTPS-enabled Windows Server Update Services server backed by a local Windows Internal Database (WID). One scheduled task handles daily work and catches up missed monthly and quarterly maintenance. Every run leaves a machine-readable journal and a human-readable report.
 
-[Quick start](#quick-start) · [Maintenance modes](#maintenance-modes) · [Tool reference](#tool-reference) · [Reports and monitoring](#reports-and-monitoring) · [Source map](#source-map)
+[Quick start](#quick-start) · [Installation decisions](#installation-decisions) · [Maintenance modes](#maintenance-modes) · [Tool reference](#tool-reference) · [Reports and monitoring](#reports-and-monitoring) · [Version history](#version-history)
 
 ## Quick start
 
 Use **64-bit Windows PowerShell 5.1** on the WSUS server. The server needs the WSUS administration API and `UpdateServices` module, IIS with `WebAdministration`, and the local WID instance hosting `SUSDB`. The execution identity needs WSUS, IIS, WID, filesystem and task registration rights for the operations it runs.
 
-1. Place the package files directly in **`%ProgramFiles%\WSUS Wartung`**. Scripts, the private configuration and reports share this flat directory. Set the owner to local Administrators or SYSTEM, restrict access to those identities, and give them full control. Keep the backup directory separate and writable by the WID service account.
-2. On first installation, copy `Wartung.example.json` to `Wartung.json`. Set `HostName` to the local computer name, `Fqdn` to the WSUS HTTPS certificate name, `CalendarStartMonth` to the first month to maintain (`yyyy-MM`), and `BackupDirectory` to a local path. Review decline filters, protected KBs, languages and retention against your environment. The example contains active decline rules.
-3. Run the offline checks and preview the maintenance. Inspect the generated report before registering the live task.
+Start in the extracted package directory on the WSUS server. The installer creates **`%ProgramFiles%\WSUS Wartung`**, verifies copied files, runs the offline checks and performs a WSUS audit. To install interactively:
 
 ```powershell
+.\Install-WsusMaintenance.ps1
 Set-Location (Join-Path $env:ProgramFiles 'WSUS Wartung')
-.\Pruefen.ps1
-.\Invoke-Wsus.ps1 -Mode Audit
 .\Get-WsusLog.ps1 | Select-Object -First 1 StartUTC, Period, State, Warnings, Path
 
 # Inspect the task definition, then register it after reviewing the audit.
@@ -26,6 +23,32 @@ Set-Location (Join-Path $env:ProgramFiles 'WSUS Wartung')
 
 The installed task runs `Invoke-Wsus.ps1 -Mode Scheduled -Apply` as SYSTEM by default. It uses the installation directory as its working directory, starts when available after a missed trigger, and ignores an overlapping start. A named mutex also protects direct executions. On upgrades, preserve `Wartung.json` and the existing journals used by the calendar.
 
+For repeatable deployment, prepare a private settings file using [Wartung.example.json](Wartung.example.json). Set the local `HostName`, certificate `Fqdn`, first calendar month and separate local backup path. **The example already enables product and language filters.** Review every enabled rule before supplying the file.
+
+```powershell
+# From the extracted package, with a reviewed site configuration:
+.\Install-WsusMaintenance.ps1 -ConfigPath .\site.json -NonInteractive -WhatIf
+.\Install-WsusMaintenance.ps1 -ConfigPath .\site.json -NonInteractive -RegisterTask
+# Upgrade an existing installation while preserving its private settings and task:
+.\Install-WsusMaintenance.ps1 -NonInteractive
+```
+
+`-WhatIf` reports the plan without writing files. `-ConfigPath` explicitly replaces the site configuration on upgrade. The default interactive installation leaves live task registration to the operator after audit review. Published files and reports share one directory, with a separate backup location for WID.
+
+## Installation decisions
+
+| Question for the operator | Installer behavior or recommended choice |
+|---|---|
+| Which server, port and certificate name should be used? | The wizard detects the local computer name and asks for the HTTPS name and port. |
+| When may maintenance run, and from which month should it catch up? | Enter the local start time and first calendar month. Set the monthly due day and quarter months in a site file for a different calendar. |
+| Where should verified backups live, and how many generations should remain? | Choose a separate local volume with space for the next backup and the retained copies. The wizard suggests two generations. |
+| Which updates may be declined automatically? | Fresh interactive setup enables only explicitly named custom filters. Start with none, inspect an audit, then enable individual rules. Review languages, architectures, products, active OS builds and update channels against the managed fleet. Use a reviewed site file for granular choices. |
+| May approved updates or superseded upgrades be affected? | Fresh wizard settings protect approved updates from custom decline rules and require an approved successor for superseded upgrades. The wizard asks for the age threshold and applies it to all three supersedence classes. Native expired and superseded declines have separate switches, both off in new installations. First-run bulk driver deletion also defaults to off. Other cleanup operations still run. |
+| Who should hear about a failure, a warning or a missing run? | Choose EventLog for centralized monitoring. The wizard asks for stale-client hours. Optional EventLog+SMTP prompts for a STARTTLS relay, sender, recipients and daily or weekly reports. Configure monitoring recipients, escalation and suppression in the monitoring system. For a daily task, consider immediate failure alerts, a missing-run alert after 26 hours and a daily summary of client warnings. |
+| Should a live task be enabled now? | Review the audit first. Register later with `-Mode InstallTask -Apply` or opt in during unattended deployment with `-RegisterTask`. |
+
+**Upgrade compatibility.** Older configurations that omit `NativeDeclineExpired`, `NativeDeclineSuperseded` or `FirstDriverCleanup` retain the enabled behavior of 1.4.0. An absent `ProtectApprovedUpdates` retains the previous custom decline policy. To adopt the new defaults on an existing server, review and explicitly set these four values.
+
 ## Maintenance modes
 
 Run `.\Invoke-Wsus.ps1 -Mode <mode>`. The default mode is `Audit`. An invocation without `-Apply` previews planned changes and still writes its own reports. `-WhatIf` also suppresses requested maintenance changes. The native cleanup wizard can report actual removal counts only when applied.
@@ -33,7 +56,7 @@ Run `.\Invoke-Wsus.ps1 -Mode <mode>`. The default mode is `Audit`. An invocation
 | Mode | What the command does | Main helper or entry point |
 |---|---|---|
 | `Audit` | Preview the period the calendar would select today. Add `-SimulateMissed Monthly` or `Quarterly` to exercise catch-up and retry decisions with simulated history. | `Get-WsusCalendarPlan`, `Invoke-Routine` |
-| `First` | Run the common and monthly steps, apply SQL optimizations and perform first-time driver cleanup. **This can delete eligible driver updates that are still approved.** Review the preview before applying. | `Invoke-Routine`, `Install-SqlOptimization`, `Remove-Declined` |
+| `First` | Run the common and monthly steps and apply SQL optimizations. When `FirstDriverCleanup` is enabled, this can delete eligible driver updates that are still approved. Review the preview before applying. | `Invoke-Routine`, `Install-SqlOptimization`, `Remove-Declined` |
 | `Daily` | Run common maintenance and daily decline rules directly. | `Invoke-Routine` |
 | `Monthly` | Add a verified backup, duplicate-index checks, monthly decline rules, new category inventory and IIS log retention. Perform shrink when due. | `Invoke-Routine`, `Backup-SusDatabase`, `Find-DuplicateIndexes` |
 | `Quarterly` | Include the monthly scope and delete eligible declined drivers and updates. Direct invocations follow the configured shrink frequency. | `Invoke-Routine`, `Remove-Declined` |
@@ -88,11 +111,11 @@ For a tool preview, run the same command without `-Apply`. Standalone `Declines`
 | `Products` | List products and classifications arriving within CategoryDays. | `Get-NewCategories` |
 | `RemoveProduct -ProductId $productId` | Remove the selected product category and its related category records by GUID. | `Remove-ProductById` |
 | `Declines` | Preview matching updates and reasons, or decline them using the configured rules. | `Invoke-Declines`, `Get-DeclineReasons` |
-| `Cleanup` | Run each of the five native cleanup operations separately. Each operation records its result. | `Invoke-Wizard` |
+| `Cleanup` | Run each enabled native cleanup operation separately. Each operation records its result. | `Invoke-Wizard` |
 | `ObsoleteUpdates` | Run only the obsolete-update cleanup operation. | `Invoke-Wizard` |
 | `CompressRevisions` | Run only the revision compression operation. | `Invoke-Wizard` |
 | `DeclinedFiles` | Delete eligible declined update records through the WSUS API. Upgrade and KB exclusions apply. | `Remove-Declined` |
-| `Drivers` | Delete eligible declined driver updates. First-time maintenance considers all driver updates. | `Remove-Declined` |
+| `Drivers` | Delete eligible declined driver updates. First-time maintenance can include all driver updates when FirstDriverCleanup is enabled. | `Remove-Declined` |
 | `Detectoids` | Identify or remove latest revisions matching the test-product detectoid criteria and recount. | `Remove-TestDetectoids` |
 | `Orphans` | Count or remove prerequisite dependencies whose referenced revision is missing, with batch and total limits. | `Invoke-RowCleanup` |
 | `NonDssGroups` | Clean deployment rows matching the non-DSS group predicate. | `Invoke-RowCleanup` |
@@ -186,6 +209,8 @@ A Splunk forwarder can collect the Application channel and the native WSUS `Soft
 
 | File | Role |
 |---|---|
+| [Install-WsusMaintenance.ps1](Install-WsusMaintenance.ps1) | Interactive setup, unattended deployment, configuration preservation, offline tests and post-install audit. |
+| [VERSION](VERSION) | Version shared by the installer and runtime journals. |
 | [Invoke-Wsus.ps1](Invoke-Wsus.ps1) | Public entry point, mode and tool dispatch, task registration, WSUS API operations, journal lifecycle and report rendering. |
 | [Regeln.ps1](Regeln.ps1) | Calendar history, catch-up logic, decline frequencies and classification of individual updates. |
 | [Datenbank.ps1](Datenbank.ps1) | Parameterized SQL execution, backup, indexing, orphan and detectoid cleanup, driver repair and OS-label model. |
@@ -195,4 +220,18 @@ A Splunk forwarder can collect the Application channel and the native WSUS `Soft
 | [Wartung.example.json](Wartung.example.json) | Public configuration template. Runtime settings belong in the private `Wartung.json`. |
 | [.gitignore](.gitignore) | Allowlist for publishable source files. Local configuration, reports, backup files and credential material stay outside Git. |
 
-Maintained by Andreas Klaus.
+## Version history
+
+| Version | Changes |
+|---|---|
+| 1.5.0 · 2026-12-07 | Added complete installer and upgrade routine, shared version file, opt-in custom declines for fresh wizard installations, explicit native-decline and first-driver-cleanup switches, approved-update protection, MIT license and release checks. |
+| 1.4.0 · 2026-12-07 | Flat installation, portable site settings, Windows Application events for run monitoring, and a public configuration template. |
+| 1.3.0 · 2026-12-07 | Added daily client reporting checks against IIS evidence and calendar catch-up for missed monthly and quarterly maintenance. |
+| 1.2.1 | Expanded IIS diagnostics, including application pool thresholds and SelfUpdate checks. |
+| 1.1.1 | Extended index definition and duplicate checks, permissions diagnostics, ESD analysis and reporting. |
+| 1.0.6 | Refined product-aware decline matching, including shared product categories. |
+| 1.0.4 | First recorded live validation of all four maintenance periods. |
+
+## Author and license
+
+Copyright © 2026 Andreas Klaus. Distributed under the [MIT License](LICENSE). For version changes, documentation requirements, tests and pull requests, see [Contributing and releases](CONTRIBUTING.md).
