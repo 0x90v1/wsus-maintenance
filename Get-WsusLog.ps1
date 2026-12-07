@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-# Autor: Andreas K.
+# Author: Andreas K.
 [CmdletBinding()]
 param(
     [string]$Path=$PSScriptRoot,
