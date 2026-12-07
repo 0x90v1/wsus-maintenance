@@ -1,0 +1,10 @@
+*
+!.gitignore
+!README.md
+!Invoke-Wsus.ps1
+!Get-WsusLog.ps1
+!Betrieb.ps1
+!Datenbank.ps1
+!Regeln.ps1
+!Pruefen.ps1
+!Wartung.example.json
