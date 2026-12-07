@@ -13,3 +13,12 @@
 !VERSION
 !LICENSE
 !CONTRIBUTING.md
+!.gitattributes
+!Package.psd1
+!SECURITY.md
+!.github/
+!.github/workflows/
+!.github/workflows/release.yml
+!build/
+!build/New-Release.ps1
+!build/Test-Release.ps1

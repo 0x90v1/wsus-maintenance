@@ -18,8 +18,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'WsusOperations.ps1')
 $root=Join-Path $env:ProgramFiles 'WSUS Wartung'
 $configFile=Join-Path $root 'Wartung.json'
-$package=@('VERSION','LICENSE','README.md','CHANGELOG.md','CONTRIBUTING.md','.gitignore','Install-WsusMaintenance.ps1','Invoke-Wsus.ps1',
-    'Get-WsusLog.ps1','WsusOperations.ps1','WsusDatabase.ps1','WsusRules.ps1','Test-WsusMaintenance.ps1','Wartung.example.json')
+$package=(Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'Package.psd1')).Files
 function Read-Answer([string]$Prompt,[string]$Default){
     $answer=Read-Host "$Prompt [$Default]"
     if([string]::IsNullOrWhiteSpace($answer)){return $Default}
@@ -121,10 +120,10 @@ $changed=[Collections.Generic.List[string]]::new()
 $movedReports=[Collections.Generic.List[string]]::new()
 # Only retire exact, unmodified helpers from the previous release.
 $legacyHelpers=@{
-    'Betrieb.ps1'='0FBB8DF1077FEE2390C330B52BA4C7FC5FC79E8A2A3B963EEBB023EE5F6D42E2'
-    'Datenbank.ps1'='401F381032F134AC0AFDE2D1B7F069EEE05F084707AFDB1B8C75B7638B01C222'
-    'Regeln.ps1'='7B03451F5D85A475438BB7F4EBE5FFD291740FB8B59208F3CFF5046D24B2766C'
-    'Pruefen.ps1'='79B472EE9B2F6DFD1C42B88A40856451AF36608321B0AB5CA12A684B3C33EFAA'
+    'Betrieb.ps1'=@('0FBB8DF1077FEE2390C330B52BA4C7FC5FC79E8A2A3B963EEBB023EE5F6D42E2','720B15F45D03AD423D0A3ABB31163CE58023315D5F68D337E9ACC7ECCA417339')
+    'Datenbank.ps1'=@('401F381032F134AC0AFDE2D1B7F069EEE05F084707AFDB1B8C75B7638B01C222','03EFDEF21BFD6F642EC3A3D5A7554383C3AC2814AD9086D3844B2E157C8C2680')
+    'Regeln.ps1'=@('7B03451F5D85A475438BB7F4EBE5FFD291740FB8B59208F3CFF5046D24B2766C','EF1682413FA2E2F2C67FE1439CBFD74DE97395B9C40F915ABB88A09B967B6B2B')
+    'Pruefen.ps1'=@('79B472EE9B2F6DFD1C42B88A40856451AF36608321B0AB5CA12A684B3C33EFAA','26A0DAB1E86AB26160D4B3371749BCA63A75729B3E5BA4C76F7FDEDA2303FA1A')
 }
 function Write-AtomicFile([string]$Path,[byte[]]$Bytes){
     $temp=$Path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
@@ -170,7 +169,7 @@ try{
         if(!(Test-Path -LiteralPath $dest)){continue}
         $f=Get-Item -LiteralPath $dest -Force
         if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-           (Get-FileHash -LiteralPath $dest).Hash -ne $legacyHelpers[$name]){
+           (Get-FileHash -LiteralPath $dest).Hash -notin $legacyHelpers[$name]){
             Write-Warning "Preserving locally modified legacy helper: $name"
             continue
         }

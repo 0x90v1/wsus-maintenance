@@ -2,7 +2,19 @@
 
 ## Unreleased
 
+## 1.6.1 - 2026-12-07
+
+### Added
+
+- Release ZIP and SHA-256 generation from a Git commit, Windows PowerShell package tests on pull requests and tags, and a private vulnerability reporting policy.
+
+### Fixed
+
+- Upgrades recognize both LF and CRLF versions of the four unchanged 1.5 helpers. Edited copies are retained. Installation uses an explicit runtime manifest and no longer requires Git metadata files.
+
 ### Changed
+
+- The public example starts with every custom decline filter disabled. Upgrades preserve the installed configuration unless an operator supplies a replacement.
 
 - Expanded the operator guide with first-install and upgrade examples, parameter defaults, preview side effects and journal troubleshooting. Moved the version history into this file and updated the installer and offline documentation check to include it.
 

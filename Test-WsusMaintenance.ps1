@@ -40,6 +40,20 @@ $record.Apply=$true;$record.CalendarDue=$null;$record.Mode='Quarterly';$record.P
 Assert-Case 'Bestehende manuelle Quartalswartung deckt Monat ab' ((Get-WsusCalendarPlan $cfg $today $first @($record)).Period -eq 'Daily')
 $record.Period='Monthly';$record.Mode='Monthly';$record.StartUTC=[datetime]'2027-04-02'
 Assert-Case 'Monat ersetzt kein faelliges Quartal' ((Get-WsusCalendarPlan $cfg ([datetime]'2027-04-03') ([datetime]'2027-04-01') @($record)).Period -eq 'Quarterly')
+Assert-Case 'New installations have no custom decline rules' (@(Get-DeclineRules $cfg Monthly).Count -eq 0)
+# Exercise a historical opt-in policy in memory, independent of installation defaults.
+$testFilters=@(
+    'Superseded','SupersededDefinitionUpdates','SupersededUpgrades','Expired','Preview'
+    'Itanium','Beta','IE7','IE8','IE9'
+    'IE10','SharepointUpdates','ComputerUpdates32bit','Embedded','ARM64'
+    'WinXP','Windows7','Microsoft_Edge','Microsoft_Office','SpecificLanguageUpdates'
+    'Win10_1507','Win10_1511','Win10_1607','Win10_1703','Win10_1709'
+    'Win10_1803','Win10_1809','Win10_1903','Win10_1909','Win10_2004'
+    'Win10_20H2','Win10_21H1','Win10_21H2','Win10_22H2','Win11_21H2'
+    'Win11_22H2','Win11_23H2','Win11_24H2','Win11_25H2','Server_2012_R2'
+    'Server_2016','EdgeWebView2Runtime_x86','EdgeWebView2Runtime_ARM64'
+)
+foreach($name in $testFilters){$cfg.Filters.$name=$true}
 $monthly=@(Get-DeclineRules $cfg Monthly)
 $daily=@(Get-DeclineRules $cfg Daily)
 Assert-Case 'zwei Tagesregeln' ($daily.Count -eq 2)
