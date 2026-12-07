@@ -1,5 +1,6 @@
 ﻿# Author: Andreas Klaus
-# Alle SQL-Aufrufe nutzen dieselbe lokale, integrierte Verbindung zur verifizierten SUSDB.
+# Database helpers use integrated authentication against the verified local SUSDB.
+# The maintenance entry point supplies the connection and the preview/apply setting.
 function Invoke-Db([string]$Sql,[hashtable]$Parameters=@{},[switch]$Rows) {
     $command=$connection.CreateCommand()
     try {
@@ -125,8 +126,8 @@ WHERE i.object_id=OBJECT_ID(@tbl) AND i.type IN(1,2) AND i.is_disabled=0 AND i.i
 }
 
 function Find-DuplicateIndexes {
-    # Gleiche Schluesselrichtung, INCLUDE-Spalten, Speicherort und Optionen.
-    # Fremde und constraintgebundene Indizes werden niemals automatisch entfernt.
+    # Compare key direction, included columns, storage location and index options.
+    # The optional duplicate-removal policy can also act on groups with a known index definition.
     $rows=@(Invoke-Db @'
 SELECT s.name AS S,t.name AS T,i.name AS I,i.index_id AS Id,i.data_space_id AS SpaceId,
  i.ignore_dup_key AS IgnoreDup,i.fill_factor AS [FillFactor],i.is_padded AS Padded,i.allow_page_locks AS PageLocks,i.allow_row_locks AS RowLocks,

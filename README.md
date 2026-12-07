@@ -1,4 +1,4 @@
-# WSUS Maintenance
+﻿# WSUS Maintenance
 
 A PowerShell toolkit for maintaining a standalone, HTTPS-enabled Windows Server Update Services server backed by a local Windows Internal Database (WID). One scheduled task handles daily work and catches up missed monthly and quarterly maintenance. Every run leaves a machine-readable journal and a human-readable report.
 
@@ -33,7 +33,7 @@ For repeatable deployment, prepare a private settings file using [Wartung.exampl
 .\Install-WsusMaintenance.ps1 -NonInteractive
 ```
 
-`-WhatIf` reports the plan without writing files. `-ConfigPath` explicitly replaces the site configuration on upgrade. The default interactive installation leaves live task registration to the operator after audit review. Published files and reports share one directory, with a separate backup location for WID.
+`-WhatIf` reports the plan without writing files. `-ConfigPath` explicitly replaces the site configuration on upgrade. The default interactive installation leaves live task registration to the operator after audit review. Scripts are installed directly in the installation directory. Reports and delivery markers go in its private `Logs` subfolder. WID backups use a separate location.
 
 ## Installation decisions
 
@@ -187,7 +187,7 @@ For a tool preview, run the same command without `-Apply`. Standalone `Declines`
 
 ## Reports and monitoring
 
-Each run writes **`<run-id>.json` and `<run-id>.html`** alongside the scripts. The JSON journal is updated after each step and records UTC times, the selected period, whether changes were applied, detailed results, warnings and errors. A journal left in `Running` identifies the last recorded step after an interruption. `-ExportFormat Text` or `PDF` produces an additional file.
+Each run writes **`<run-id>.json` and `<run-id>.html`** in `%ProgramFiles%\WSUS Wartung\Logs`. The JSON journal is updated after each step and records UTC times, the selected period, whether changes were applied, detailed results, warnings and errors. A journal left in `Running` identifies the last recorded step after an interruption. `-ExportFormat Text` or `PDF` produces an additional file.
 
 ```powershell
 .\Get-WsusLog.ps1 -LiveOnly -Mode Scheduled | Select-Object -First 10
@@ -195,7 +195,7 @@ Each run writes **`<run-id>.json` and `<run-id>.html`** alongside the scripts. T
     Select-Object StartUTC, Mode, Period, State, Warnings, Error, Path
 ```
 
-The reader accepts `-Path` (default: the script directory), `-Since`, `-Mode`, `-LiveOnly` and `-ProblemsOnly`. Live routine modes also write structured messages to the Windows **Application** log under provider **WSUS Maintenance**:
+The reader accepts `-Path` (default: the `Logs` subfolder beside the script), `-Since`, `-Mode`, `-LiveOnly` and `-ProblemsOnly`. Live routine modes also write structured messages to the Windows **Application** log under provider **WSUS Maintenance**:
 
 | Event ID | Meaning |
 |---|---|
@@ -212,18 +212,32 @@ A Splunk forwarder can collect the Application channel and the native WSUS `Soft
 | [Install-WsusMaintenance.ps1](Install-WsusMaintenance.ps1) | Interactive setup, unattended deployment, configuration preservation, offline tests and post-install audit. |
 | [VERSION](VERSION) | Version shared by the installer and runtime journals. |
 | [Invoke-Wsus.ps1](Invoke-Wsus.ps1) | Public entry point, mode and tool dispatch, task registration, WSUS API operations, journal lifecycle and report rendering. |
-| [Regeln.ps1](Regeln.ps1) | Calendar history, catch-up logic, decline frequencies and classification of individual updates. |
-| [Datenbank.ps1](Datenbank.ps1) | Parameterized SQL execution, backup, indexing, orphan and detectoid cleanup, driver repair and OS-label model. |
-| [Betrieb.ps1](Betrieb.ps1) | Path and permission checks, IIS settings, client reporting evidence, retention and optional mail transports. |
+| [WsusRules.ps1](WsusRules.ps1) | Calendar history, catch-up logic, decline frequencies and classification of individual updates. |
+| [WsusDatabase.ps1](WsusDatabase.ps1) | Parameterized SQL execution, backup, indexing, orphan and detectoid cleanup, driver repair and OS-label model. |
+| [WsusOperations.ps1](WsusOperations.ps1) | Path and permission checks, IIS settings, client reporting evidence, retention and optional mail transports. |
 | [Get-WsusLog.ps1](Get-WsusLog.ps1) | Read and filter saved journals, including warnings, errors and incomplete runs. |
-| [Pruefen.ps1](Pruefen.ps1) | Offline regression suite for parsing, dispatch, calendar, filters, permissions, database safeguards and report formats. |
+| [Test-WsusMaintenance.ps1](Test-WsusMaintenance.ps1) | Offline regression suite for parsing, dispatch, calendar, filters, permissions, database safeguards and report formats. |
 | [Wartung.example.json](Wartung.example.json) | Public configuration template. Runtime settings belong in the private `Wartung.json`. |
 | [.gitignore](.gitignore) | Allowlist for publishable source files. Local configuration, reports, backup files and credential material stay outside Git. |
+
+### Upgrading from 1.5
+
+The installer moves existing run journals, rendered reports, pending delivery markers and the historical import receipt into `Logs`. It preserves the journals used to decide whether monthly and quarterly work is due. Keep these journals when applying a retention policy. An explicitly supplied `Get-WsusLog.ps1 -Path` still refers to the directory containing the JSON files.
+
+| Previous PowerShell file | Current file |
+|---|---|
+| `Betrieb.ps1` | `WsusOperations.ps1` |
+| `Datenbank.ps1` | `WsusDatabase.ps1` |
+| `Regeln.ps1` | `WsusRules.ps1` |
+| `Pruefen.ps1` | `Test-WsusMaintenance.ps1` |
+
+The scheduled command stays `Invoke-Wsus.ps1 -Mode Scheduled -Apply`. Existing task definitions and site settings continue to work. Run `Get-Help .\Invoke-Wsus.ps1 -Examples` for command examples and `Get-Help .\Get-WsusLog.ps1 -Full` for journal filters.
 
 ## Version history
 
 | Version | Changes |
 |---|---|
+| 1.6.0 · 2026-12-07 | Moved maintenance reports into the private `Logs` directory. The installer migrates old reports and retires unmodified legacy helpers. Added English helper names and PowerShell help. |
 | 1.5.0 · 2026-12-07 | Added complete installer and upgrade routine, shared version file, opt-in custom declines for fresh wizard installations, explicit native-decline and first-driver-cleanup switches, approved-update protection, MIT license and release checks. |
 | 1.4.0 · 2026-12-07 | Flat installation, portable site settings, Windows Application events for run monitoring, and a public configuration template. |
 | 1.3.0 · 2026-12-07 | Added daily client reporting checks against IIS evidence and calendar catch-up for missed monthly and quarterly maintenance. |
