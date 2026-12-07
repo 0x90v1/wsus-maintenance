@@ -273,7 +273,9 @@ try{
 $release=([IO.File]::ReadAllText((Join-Path $root 'VERSION'))).Trim()
 $manual=[IO.File]::ReadAllText((Join-Path $root 'README.md'))
 Assert-Case 'Semantic package version' ($release -match '^\d+\.\d+\.\d+$')
-Assert-Case 'README release history' ($manual -match ('(?m)^\| '+[regex]::Escape($release)+' · '))
+$changes=[IO.File]::ReadAllText((Join-Path $root 'CHANGELOG.md'))
+Assert-Case 'README links the changelog' ($manual.Contains('[changelog](CHANGELOG.md)'))
+Assert-Case 'Changelog includes the package version' ($changes -match ('(?m)^## '+[regex]::Escape($release)+'(?: - \d{4}-\d{2}-\d{2})?\s*$'))
 foreach($toolName in $allTools){
     Assert-Case "README tool $toolName" ($manual -match ('(?m)^\| '+[char]96+[regex]::Escape($toolName)+'(?: |'+[char]96+')'))
 }

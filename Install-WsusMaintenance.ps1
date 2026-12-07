@@ -18,7 +18,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'WsusOperations.ps1')
 $root=Join-Path $env:ProgramFiles 'WSUS Wartung'
 $configFile=Join-Path $root 'Wartung.json'
-$package=@('VERSION','LICENSE','README.md','CONTRIBUTING.md','.gitignore','Install-WsusMaintenance.ps1','Invoke-Wsus.ps1',
+$package=@('VERSION','LICENSE','README.md','CHANGELOG.md','CONTRIBUTING.md','.gitignore','Install-WsusMaintenance.ps1','Invoke-Wsus.ps1',
     'Get-WsusLog.ps1','WsusOperations.ps1','WsusDatabase.ps1','WsusRules.ps1','Test-WsusMaintenance.ps1','Wartung.example.json')
 function Read-Answer([string]$Prompt,[string]$Default){
     $answer=Read-Host "$Prompt [$Default]"

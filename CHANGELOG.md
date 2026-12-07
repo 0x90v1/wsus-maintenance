@@ -1,0 +1,73 @@
+# Changelog
+
+## Unreleased
+
+### Changed
+
+- Expanded the operator guide with first-install and upgrade examples, parameter defaults, preview side effects and journal troubleshooting. Moved the version history into this file and updated the installer and offline documentation check to include it.
+
+## 1.6.0 - 2026-12-07
+
+### Changed
+
+- Maintenance journals, HTML reports, optional text and PDF exports, and delivery markers now use the private `Logs` subfolder. The installer migrates recognized files from the installation root. Update explicit reader paths and file collectors. Preserve journals used for calendar catch-up.
+- Renamed `Betrieb.ps1`, `Datenbank.ps1`, `Regeln.ps1` and `Pruefen.ps1` to `WsusOperations.ps1`, `WsusDatabase.ps1`, `WsusRules.ps1` and `Test-WsusMaintenance.ps1`, respectively. Update direct helper calls. The scheduled command remains `Invoke-Wsus.ps1 -Mode Scheduled -Apply`. Setup removes matching unmodified legacy helpers and preserves locally modified copies.
+
+### Added
+
+- English PowerShell help and a regression check for the journal reader’s default directory.
+
+### Fixed
+
+- Directory validation recognizes the verified local built-in Administrator by SID when checking write permissions, including on systems where the account has been renamed.
+
+## 1.5.0 - 2026-12-07
+
+### Added
+
+- Interactive and unattended installation, upgrades that preserve site settings, optional task registration, a shared version file, release checks and an MIT license.
+- Separate controls for native expired and superseded declines, custom approved-update protection and first-run bulk driver deletion.
+
+### Changed
+
+- Fresh wizard installs enable only explicitly selected custom decline filters. Approved-update protection is enabled. Native expired and superseded declines and first-run bulk driver deletion default to off. Review these settings explicitly when upgrading an older configuration.
+
+## 1.4.0 - 2026-12-07
+
+### Changed
+
+- Installed scripts directly in one directory and moved site-specific settings into a private configuration with a public template.
+
+### Added
+
+- Structured Windows Application events for monitoring live maintenance runs.
+
+## 1.3.0 - 2026-12-07
+
+### Added
+
+- Daily client-report checks against IIS access logs and calendar catch-up for missed monthly and quarterly runs.
+
+## 1.2.1
+
+### Added
+
+- Additional IIS diagnostics for application pool thresholds and SelfUpdate exposure.
+
+## 1.1.1
+
+### Added
+
+- Index definition and duplicate-index checks, permission diagnostics, ESD analysis and expanded reporting.
+
+## 1.0.6
+
+### Fixed
+
+- Refined product-aware decline matching for updates that share product categories.
+
+## 1.0.4
+
+### Changed
+
+- Recorded the first live validation of First, Daily, Monthly and Quarterly maintenance.
