@@ -8,7 +8,7 @@
 !WsusDatabase.ps1
 !WsusRules.ps1
 !Test-WsusMaintenance.ps1
-!Wartung.example.json
+!Maintenance.example.json
 !Install-WsusMaintenance.ps1
 !VERSION
 !LICENSE

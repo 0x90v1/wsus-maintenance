@@ -8,7 +8,7 @@ formats and command dispatch without connecting to WSUS or modifying its databas
 #>
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
-$cfg=Get-Content -LiteralPath (Join-Path $root 'Wartung.example.json') -Encoding UTF8 -Raw|ConvertFrom-Json
+$cfg=Get-Content -LiteralPath (Join-Path $root 'Maintenance.example.json') -Encoding UTF8 -Raw|ConvertFrom-Json
 $asts=@{}
 foreach($f in Get-ChildItem $root -Filter '*.ps1'){
     $parseErrors=$null

@@ -27,15 +27,15 @@ param(
 )
 $ErrorActionPreference='Stop'
 $version=[version]::Parse(([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'VERSION'))).Trim()).ToString()
-$taskName='WSUS Wartung'
+$taskName='WSUS Maintenance'
 $oldTask='WSUS Automated Maintenance'
 $packageRoot=$PSScriptRoot
-$cfg=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $packageRoot 'Wartung.json')|ConvertFrom-Json
+$cfg=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $packageRoot 'Maintenance.json')|ConvertFrom-Json
 . (Join-Path $packageRoot 'WsusRules.ps1')
 . (Join-Path $packageRoot 'WsusDatabase.ps1')
 . (Join-Path $packageRoot 'WsusOperations.ps1')
-if(!$cfg.HostName -or $cfg.HostName -ine $env:COMPUTERNAME){throw 'HostName in Wartung.json must match the local server.'}
-if(!$cfg.Fqdn -or !$cfg.CalendarStartMonth -or !$cfg.BackupDirectory){throw 'Set Fqdn, CalendarStartMonth and BackupDirectory in Wartung.json.'}
+if(!$cfg.HostName -or $cfg.HostName -ine $env:COMPUTERNAME){throw 'HostName in Maintenance.json must match the local server.'}
+if(!$cfg.Fqdn -or !$cfg.CalendarStartMonth -or !$cfg.BackupDirectory){throw 'Set Fqdn, CalendarStartMonth and BackupDirectory in Maintenance.json.'}
 if($PSVersionTable.PSEdition -eq 'Core' -or ![Environment]::Is64BitProcess){throw 'Use 64-bit Windows PowerShell 5.1.'}
 if($cfg.MonthDay -notin (1..31) -or $cfg.KeepBackups -lt 1 -or $cfg.ShrinkPercent -notin (1..100) -or
     $cfg.OrphanFrequency -notin 'Daily','Monthly' -or $cfg.ShrinkFrequency -notin 'Monthly','Quarterly' -or [long]$cfg.OrphanMaxRows -lt 1 -or

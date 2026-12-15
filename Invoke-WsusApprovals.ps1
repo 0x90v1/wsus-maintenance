@@ -24,7 +24,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'WsusOperations.ps1')
 . (Join-Path $PSScriptRoot 'WsusRules.ps1')
 $logRoot=Get-PrivateReportDirectory $PSScriptRoot
-$cfg=Get-Content (Join-Path $PSScriptRoot 'Wartung.json') -Raw -Encoding UTF8|ConvertFrom-Json
+$cfg=Get-Content (Join-Path $PSScriptRoot 'Maintenance.json') -Raw -Encoding UTF8|ConvertFrom-Json
 if($cfg.HostName -ine $env:COMPUTERNAME -or !$cfg.Fqdn){throw 'Wrong WSUS site'}
 $ids=@($RuleIds.Split(',')|ForEach-Object {[int]$_}|Sort-Object -Unique)
 $since=[DateTimeOffset]::Parse($SinceUtc).UtcDateTime

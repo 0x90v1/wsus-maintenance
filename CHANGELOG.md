@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.8.0 - 2026-12-15
+
+### Changed
+
+- Use `WSUS Maintenance` for the installation directory and daily task, `Maintenance.json` for site settings and `Maintenance.example.json` for the template.
+- Migrate previous installations in place. Preserve existing settings, logs, approval state and supported SYSTEM task schedules. Stop on conflicting destinations.
+- Update the release checks and operator instructions for the English paths.
+
 ## 1.7.0 - 2026-12-15
 
 ### Added

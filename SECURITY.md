@@ -1,6 +1,6 @@
 # Security policy
 
-Security fixes target the latest patch release in the 1.7 series. Include the version and commit or release ZIP checksum when reporting a problem.
+Security fixes target the latest patch release in the 1.8 series. Include the version and commit or release ZIP checksum when reporting a problem.
 
 ## Report a vulnerability privately
 
