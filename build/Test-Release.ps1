@@ -107,6 +107,13 @@ try {
         $rejected=$false
         try{$null=Get-MigrationTasks $site}catch{$rejected=$true}
         if(!$rejected){throw 'Accepted running task'}
+        $liveConfig=Join-Path $old 'Legacy.json'
+        [IO.File]::Copy($configSource,$liveConfig,$true)
+        $snapshot=(Get-FileHash $liveConfig).Hash
+        $preview=& $installer -NonInteractive -WhatIf
+        if(!$preview.PreserveConfig -or $preview.PreviousDirectory -ne $old -or $preview.Destination -ne $root -or
+           (Test-Path $root) -or (Get-FileHash $liveConfig).Hash -ne $snapshot){throw 'Migration preview changed the installation'}
+        [IO.File]::WriteAllText($liveConfig,'Legacy.json')
         Set-SiteLayout $site
         foreach($leaf in 'Maintenance.json','Maintenance.example.json','ApprovalState.json','Logs\sample.json'){
             if([IO.File]::ReadAllText((Join-Path $root $leaf)) -cne $leaf.Replace('Maintenance','Legacy')){throw "Migration mismatch: $leaf"}
