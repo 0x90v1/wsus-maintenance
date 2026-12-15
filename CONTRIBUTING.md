@@ -11,6 +11,6 @@ Maintainer: Andreas K.
 Build the installable ZIP from the selected tag using Windows PowerShell 5.1 and the corresponding checkout. Attach the verified ZIP and its SHA-256 file to the release. CI performs the same package tests for pull requests, main and tags. Before the first public release, enable private vulnerability reporting in the GitHub repository's security settings and verify the reporting link.
 
 ```powershell
-$package = .\build\New-Release.ps1 -Ref v1.6.1 -OutputDirectory dist
+$package = .\build\New-Release.ps1 -Ref v1.6.2 -OutputDirectory dist
 .\build\Test-Release.ps1 -ZipPath $package.Path
 ```

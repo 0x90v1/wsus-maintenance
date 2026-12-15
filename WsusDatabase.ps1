@@ -36,7 +36,7 @@ $groupWhere='d.TargetGroupTypeID=0 AND d.ActionID NOT IN (2,4) AND d.TargetGroup
 function Backup-SusDatabase {
     Initialize-BackupLocation
     $dir=Get-RegularDirectory $cfg.BackupDirectory -Create:$write
-    if(!$write){return "Geplant: COPY_ONLY / CHECKSUM / VERIFYONLY nach $dir"}
+    if(!$write){return "Planned: COPY_ONLY / CHECKSUM / VERIFYONLY in $dir"}
     $path=Join-Path $dir ("WsusMaintenance-SUSDB-{0}-{1}.bak" -f (Get-Date -Format yyyyMMdd-HHmmss),[guid]::NewGuid().ToString('N'))
     Invoke-Db 'BACKUP DATABASE SUSDB TO DISK=@path WITH COPY_ONLY,CHECKSUM,STOP_ON_ERROR' @{path=$path}
     Invoke-Db 'RESTORE VERIFYONLY FROM DISK=@path WITH CHECKSUM,STOP_ON_ERROR' @{path=$path}
@@ -110,14 +110,14 @@ WHERE i.object_id=OBJECT_ID(@tbl) AND i.type IN(1,2) AND i.is_disabled=0 AND i.i
     }
     foreach($name in 'spDeleteUpdate','spDeleteRevision'){
         $def=[string](Invoke-Db 'SELECT OBJECT_DEFINITION(OBJECT_ID(@n)) AS Definition' @{n="dbo.$name"} -Rows).Definition
-        if(!$def){throw "Definition von $name nicht lesbar"}
+        if(!$def){throw "Cannot read the definition of $name"}
         $rx=if($name -eq 'spDeleteUpdate'){'(?i)(DECLARE\s+@revisionList\s+TABLE\s*\(\s*RevisionID\s+INT)\s*\)'}else{"(?i)RAISERROR\(\s*'@errorMessage'\s*,"}
         $replace=if($name -eq 'spDeleteUpdate'){'$1 PRIMARY KEY)'}else{'RAISERROR(@errorMessage,'}
         $hits=[regex]::Matches($def,$rx).Count
-        if($hits -gt 1){throw "Mehrdeutiges Muster in $name"}
+        if($hits -gt 1){throw "Ambiguous pattern in $name"}
         if($hits -and $write){
             $header="(?im)^\s*CREATE\s+(?:OR\s+ALTER\s+)?PROC(?:EDURE)?\s+(?:\[?dbo\]?\.)?\[?$name\]?(?=\s)"
-            if([regex]::Matches($def,$header).Count -ne 1){throw "Unerwarteter Prozedurkopf: $name"}
+            if([regex]::Matches($def,$header).Count -ne 1){throw "Unexpected procedure header: $name"}
             $new=[regex]::Replace([regex]::Replace($def,$rx,$replace),$header,"ALTER PROCEDURE dbo.$name")
             Invoke-Db $new
         }
@@ -166,7 +166,7 @@ function Remove-TestDetectoids {
         }
     }
     $left=(Invoke-Db ("SELECT COUNT(DISTINCT u.UpdateID) AS N"+$detectoidFrom) -Rows).N
-    if($write -and $left){throw "Verbleibende Test-Detectoids: $left"}
+    if($write -and $left){throw "Remaining test detectoids: $left"}
     [pscustomobject]@{Before=$ids.Count;Remaining=$left}
 }
 
@@ -251,7 +251,7 @@ CROSS APPLY (SELECT CASE d.NewProductType
 
 function Update-OsLabels {
     $other=Invoke-Db "SELECT name FROM sys.triggers WHERE parent_id=OBJECT_ID('dbo.tbComputerTargetDetail') AND is_disabled=0 AND name LIKE N'AJTek%'" -Rows
-    if($other -and $write){throw 'Bestehender OS-Trigger aktiv. Fuer die einmalige Abloesung First -Apply -TakeOver nach Aufgabenuebernahme verwenden.'}
+    if($other -and $write){throw 'An existing OS trigger is active. After taking over the task, run -Mode First -Apply -TakeOver once.'}
     $model=Get-OsLabelModel
     $delta=" FROM dbo.tbComputerTargetDetail t JOIN ($model) v ON v.TargetID=t.TargetID WHERE v.Label IS NOT NULL AND ISNULL(t.OSDescription,'')<>v.Label"
     $details='t.TargetID, t.OSBuildNumber AS Build, t.OSDescription AS OldDescription, v.Label AS NewDescription'
@@ -263,10 +263,10 @@ function Update-OsLabels {
       try{
         if($cfg.InstallOsTrigger){
             $existing=Invoke-Db "SELECT parent_id AS ParentId, OBJECT_ID('dbo.tbComputerTargetDetail') AS ExpectedParent FROM sys.triggers WHERE object_id=OBJECT_ID('dbo.WsusMaintenance_WsusOsLabel')" -Rows
-            if($existing -and $existing.ParentId -ne $existing.ExpectedParent){throw 'OS-Trigger gehoert zu einer anderen Tabelle'}
+            if($existing -and $existing.ParentId -ne $existing.ExpectedParent){throw 'The OS trigger belongs to another table'}
             $verb=if($existing){'ALTER'}else{'CREATE'}
             $occupied=Invoke-Db "SELECT name FROM sys.triggers WHERE parent_id=OBJECT_ID('dbo.tbComputerTargetDetail') AND name<>N'WsusMaintenance_WsusOsLabel' AND OBJECTPROPERTY(object_id,'ExecIsLastUpdateTrigger')=1" -Rows
-            if($occupied){throw "Letzter UPDATE-Trigger bereits belegt: $($occupied.name)"}
+            if($occupied){throw "Another trigger already runs last on UPDATE: $($occupied.name)"}
             $trigger="$verb TRIGGER dbo.WsusMaintenance_WsusOsLabel ON dbo.tbComputerTargetDetail AFTER INSERT,UPDATE AS BEGIN IF ROWCOUNT_BIG()=0 OR TRIGGER_NESTLEVEL(OBJECT_ID('dbo.WsusMaintenance_WsusOsLabel'),'AFTER','DML')>1 RETURN; SET NOCOUNT ON; UPDATE t SET OSDescription=v.Label $delta AND EXISTS(SELECT 1 FROM inserted i WHERE i.TargetID=t.TargetID); END"
             Invoke-Db $trigger
             Invoke-Db "ENABLE TRIGGER dbo.WsusMaintenance_WsusOsLabel ON dbo.tbComputerTargetDetail; EXEC sys.sp_settriggerorder @triggername=N'dbo.WsusMaintenance_WsusOsLabel',@order=N'Last',@stmttype=N'UPDATE';"
@@ -306,14 +306,14 @@ function Resize-SusDatabase {
 
 function Repair-DriverRevision([int]$Revision,[guid]$Id) {
     # Transaction-scoped helper in SUSDB preserves the server's own dependency checks.
-    if(!$write -or !$script:verifiedBackup){throw 'Treiberrevision: verifizierte Sicherung erforderlich'}
+    if(!$write -or !$script:verifiedBackup){throw 'Driver revision repair requires a verified backup'}
     $def=(Invoke-Db "SELECT OBJECT_DEFINITION(OBJECT_ID('dbo.spDeleteRevision')) AS D" -Rows).D
     $header='(?im)^\s*CREATE\s+(?:OR\s+ALTER\s+)?PROC(?:EDURE)?\s+(?:\[dbo\]|dbo)\.(?:\[spDeleteRevision\]|spDeleteRevision)\s+@revisionID\s+INT\s+AS\b'
     $join='(?i)\bINNER\s+JOIN\s+dbo\.tbProperty\s+ON\s+dbo\.tbRevision\.RevisionID\s*=\s*dbo\.tbProperty\.RevisionID\b'
-    if([regex]::Matches($def,$header).Count -ne 1 -or [regex]::Matches($def,$join).Count -ne 1){throw 'Unbekannte Definition von spDeleteRevision. Keine automatische Aenderung.'}
+    if([regex]::Matches($def,$header).Count -ne 1 -or [regex]::Matches($def,$join).Count -ne 1){throw 'Unrecognized spDeleteRevision definition. Automatic repair stopped.'}
     $temp=[regex]::Replace([regex]::Replace($def,$join,'LEFT JOIN dbo.tbProperty ON dbo.tbRevision.RevisionID=dbo.tbProperty.RevisionID'),$header,'CREATE PROCEDURE dbo.WsusMaintenance_RepairOneDriverRevision @revisionID INT AS')
     $typeAssignment='(?i)(@updateType\s*=\s*)dbo\.tbProperty\.UpdateType\b'
-    if([regex]::Matches($temp,$typeAssignment).Count -ne 1){throw 'Unbekannte Typzuweisung der Treiberrevision'}
+    if([regex]::Matches($temp,$typeAssignment).Count -ne 1){throw 'Unrecognized driver revision type assignment'}
     $temp=[regex]::Replace($temp,$typeAssignment,{param($m) $m.Groups[1].Value+"CONVERT(uniqueidentifier,'D2CB599A-FA9F-4AE9-B346-94AD54EE0629')"})
     Invoke-Db @'
 SET XACT_ABORT ON;

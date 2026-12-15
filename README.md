@@ -6,7 +6,7 @@ Maintain a standalone HTTPS WSUS server and its local Windows Internal Database 
 
 ## Quick start
 
-Before extracting the release ZIP, compare its SHA-256 with the accompanying checksum file. For v1.6.1, run `Get-FileHash .\WSUS-Maintenance-v1.6.1.zip -Algorithm SHA256` in Windows PowerShell. The package contents are listed in [Package.psd1](Package.psd1).
+Before extracting the release ZIP, compare its SHA-256 with the accompanying checksum file. For v1.6.2, run `Get-FileHash .\WSUS-Maintenance-v1.6.2.zip -Algorithm SHA256` in Windows PowerShell. The package contents are listed in [Package.psd1](Package.psd1).
 
 On the WSUS server, open **64-bit Windows PowerShell 5.1** in the extracted package directory. This first command validates the package and configuration and prints an installation plan. On a fresh site it prompts for settings. It exits before copying files, creating directories, running tests or an audit, or registering a task.
 
@@ -191,6 +191,14 @@ Look in `%ProgramFiles%\WSUS Wartung\Logs` for `<run-id>.json` and `<run-id>.htm
 | `Failed` or `MailFailed` | Read the failed step and the top-level `Error`, `SyncError`, `MailError` and `FinalizationError`. `MaintenanceCompletedUTC` can record completed monthly or quarterly work even if delivery subsequently fails. |
 | `ReadError` | The reader could not validate or parse the journal. Inspect the exact file and permissions. |
 | Missing scheduled run | Check `TaskInfo`, the task identity, its action and working directory, and the Application log. The script throws on failure and defines no custom exit-code mapping. Check the scheduler result together with the matching journal. |
+
+### Client reporting
+
+`ReportingWebService` records raw IIS counts in `Successful` and `Failed`. A failed request counts as `Recovered` only when a single WSUS client owns the IP, its ID matches a `CookieExpired` fault in the current or previous service log, and the next reporting POST from that IP uses the same agent and succeeds within five seconds. The fault must occur in the same UTC second as the HTTP 500 or one second earlier. Both POSTs must be in the same IIS file. `Retries` lists the evidence. `Unresolved` counts all remaining failures. Any unresolved failure or a lack of successful requests produces a warning.
+
+`RecentClientsWithStaleReport` checks the last WSUS sync against `ClientContactHours` and the last status report against `ClientReportMaxAgeHours`. A successful retry proves HTTP delivery only. Check the report timestamp separately. Shared or reassigned addresses can make IP-only attribution unreliable.
+
+`Get-WsusLog.ps1 -ProblemsOnly` also includes recorded errors, failed or running steps, missing completion times and reversed timestamps.
 
 Live routine runs emit Windows **Application** events from `WSUS Maintenance`. Event `4100` marks the start, `4101` completion (possibly with warnings) and `4102` failure. In Splunk, correlate the host and run ID. Monitor failed and missing scheduled completions separately from native WSUS `SoftwareDistribution.log` errors or a missing service-log feed. Alert recipients and suppression belong in the monitoring system when script mail is off.
 

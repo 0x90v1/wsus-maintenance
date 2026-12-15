@@ -42,9 +42,9 @@ function Read-WsusCalendarHistory([string]$Directory,[datetime]$FirstMonth){
     $first=$FirstMonth.ToString('yyyyMM')
     foreach($file in Get-ChildItem -LiteralPath $Directory -Filter '*.json' -File){
         if($file.Name -notmatch '^\d{8}-\d{6}-[0-9a-f]{32}\.json$' -or $file.Name.Substring(0,6) -lt $first){continue}
-        if($file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Journalpfad ist ein Verweis: $($file.Name)"}
+        if($file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Journal path is a link: $($file.Name)"}
         $j=Get-Content -Raw -Encoding UTF8 -LiteralPath $file.FullName|ConvertFrom-Json -ErrorAction Stop
-        if($j.Run -ne $file.BaseName -or !$j.State -or !$j.StartUTC){throw "Journalkopf ungueltig: $($file.Name)"}
+        if($j.Run -ne $file.BaseName -or !$j.State -or !$j.StartUTC){throw "Invalid journal header: $($file.Name)"}
         if($j.Apply -and $j.Period -in 'Monthly','Quarterly' -and $j.Mode -in 'Monthly','Quarterly','Scheduled'){
             $j|Select-Object Host,Run,Mode,Period,StartUTC,EndUTC,State,Apply,CalendarDue,MaintenanceCompletedUTC
         }
@@ -104,7 +104,7 @@ function Get-DeclineRules($Settings, [string]$Period) {
             }
         }
         if ($kind -eq 'Group' -or ($name -eq 'SpecificLanguageUpdates' -and !$pattern)) {continue}
-        if ($kind -eq 'Pattern' -and !$pattern){throw "Unbekannter aktiver Filter: $name"}
+        if ($kind -eq 'Pattern' -and !$pattern){throw "Unknown enabled filter: $name"}
         [pscustomobject]@{Name=$name;Kind=$kind;Regex=if($pattern){[regex]::new($pattern,'IgnoreCase')};Arch=$null;Options=$null;Group=$null}
     }
 }
@@ -170,7 +170,7 @@ function Get-DeclineReasons($Update, $Rules, $Settings, [datetime]$UtcNow) {
                     $archOK -and $targetOK -and $rule.Regex.IsMatch($products)
                     break
                 }
-                throw "Unbekannte Filtergruppe $($rule.Group)"
+                throw "Unknown filter group $($rule.Group)"
             }
             'Expired' { [string]$Update.PublicationState -eq 'Expired' }
             'ThirdParty' { $null -ne $Update.UpdateSource -and [string]$Update.UpdateSource -ne 'MicrosoftUpdate' }

@@ -34,16 +34,16 @@ $cfg=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $packageRoot 'Wartu
 . (Join-Path $packageRoot 'WsusRules.ps1')
 . (Join-Path $packageRoot 'WsusDatabase.ps1')
 . (Join-Path $packageRoot 'WsusOperations.ps1')
-if(!$cfg.HostName -or $cfg.HostName -ine $env:COMPUTERNAME){throw 'HostName in Wartung.json muss dem lokalen Server entsprechen.'}
-if(!$cfg.Fqdn -or !$cfg.CalendarStartMonth -or !$cfg.BackupDirectory){throw 'Fqdn, CalendarStartMonth und BackupDirectory in Wartung.json setzen.'}
-if($PSVersionTable.PSEdition -eq 'Core' -or ![Environment]::Is64BitProcess){throw '64-Bit Windows PowerShell 5.1 verwenden.'}
+if(!$cfg.HostName -or $cfg.HostName -ine $env:COMPUTERNAME){throw 'HostName in Wartung.json must match the local server.'}
+if(!$cfg.Fqdn -or !$cfg.CalendarStartMonth -or !$cfg.BackupDirectory){throw 'Set Fqdn, CalendarStartMonth and BackupDirectory in Wartung.json.'}
+if($PSVersionTable.PSEdition -eq 'Core' -or ![Environment]::Is64BitProcess){throw 'Use 64-bit Windows PowerShell 5.1.'}
 if($cfg.MonthDay -notin (1..31) -or $cfg.KeepBackups -lt 1 -or $cfg.ShrinkPercent -notin (1..100) -or
     $cfg.OrphanFrequency -notin 'Daily','Monthly' -or $cfg.ShrinkFrequency -notin 'Monthly','Quarterly' -or [long]$cfg.OrphanMaxRows -lt 1 -or
-    $cfg.ComputerDays -lt 1 -or $cfg.SyncHistoryDays -lt 1 -or $cfg.IisLogDays -lt 1 -or $cfg.OrphanBatchSize -lt 1){throw 'Ungueltige Frist oder Batchgroesse'}
+    $cfg.ComputerDays -lt 1 -or $cfg.SyncHistoryDays -lt 1 -or $cfg.IisLogDays -lt 1 -or $cfg.OrphanBatchSize -lt 1){throw 'Invalid interval or batch size'}
 $applyRequested=$Apply -and $Mode -ne 'Audit'
-if($SimulateMissed -and ($Mode -ne 'Audit' -or $Apply)){throw 'Kalendersimulation erfordert Audit ohne Apply'}
+if($SimulateMissed -and ($Mode -ne 'Audit' -or $Apply)){throw 'Calendar simulation requires Audit mode without -Apply'}
 $calendarStart=[datetime]::ParseExact([string]$cfg.CalendarStartMonth,'yyyy-MM',[Globalization.CultureInfo]::InvariantCulture)
-if($cfg.ClientContactHours -lt 1 -or $cfg.ClientReportMaxAgeHours -lt 1 -or $cfg.ReportCorrelationSeconds -lt 1){throw 'Ungueltige Meldefrist'}
+if($cfg.ClientContactHours -lt 1 -or $cfg.ClientReportMaxAgeHours -lt 1 -or $cfg.ReportCorrelationSeconds -lt 1){throw 'Invalid reporting interval'}
 $write=$false
 if($applyRequested){$write=$PSCmdlet.ShouldProcess($env:COMPUTERNAME,"WSUS $Mode / $Tool")}
 $reportRoot=Get-PrivateReportDirectory $packageRoot
@@ -64,7 +64,7 @@ function Save-Run {
 function Write-WsusEvent([int]$Id){
     $source='WSUS Maintenance'
     if(![Diagnostics.EventLog]::SourceExists($source)){New-EventLog -LogName Application -Source $source}
-    if([Diagnostics.EventLog]::LogNameFromSourceName($source,'.') -ne 'Application'){throw 'Ereignisquelle gehoert zu einem anderen Kanal'}
+    if([Diagnostics.EventLog]::LogNameFromSourceName($source,'.') -ne 'Application'){throw 'The event source belongs to another channel'}
     $warnings=@(foreach($step in $steps){foreach($detail in $step.Result){
         if($detail.State -in 'Warning','Unknown'){if($detail.Check){$detail.Check}else{$step.Name}}
         if($detail.LastResult -in 'Failed','Canceled','Cancelled','SucceededWithErrors'){'Upstream: '+$detail.LastResult}
@@ -89,7 +89,7 @@ function Initialize-BackupLocation {
     $path=Get-RegularDirectory $cfg.BackupDirectory
     if(!$write){return}
     $service=Get-CimInstance Win32_Service -Filter 'Name="MSSQL$MICROSOFT##WID"'
-    if(!$service.StartName){throw 'WID-Dienstkonto fehlt'}
+    if(!$service.StartName){throw 'Missing WID service account'}
     $sid=([Security.Principal.NTAccount]::new($service.StartName)).Translate([Security.Principal.SecurityIdentifier])
     if(Test-Path -LiteralPath $path){return}
     $null=Get-RegularDirectory $path -Create
@@ -104,18 +104,18 @@ function Register-Maintenance {
     $dest=$packageRoot
     $old=Get-TaskExact $oldTask
     if(!$write){return [pscustomobject]@{Directory=$dest;Time=$cfg.TaskTime;PreviousTaskEnabled=($old -and $old.Settings.Enabled);TakeOver=[bool]$TakeOver}}
-    if($old -and $old.State -eq 'Running'){throw 'Bisherige Wartung laeuft. Keine Uebernahme waehrend des Laufs.'}
-    if($old -and $old.Settings.Enabled -and !$TakeOver){throw 'Zur Uebernahme der aktiven bisherigen Aufgabe -TakeOver verwenden.'}
+    if($old -and $old.State -eq 'Running'){throw 'The previous maintenance task is running. Wait for it to finish before taking over.'}
+    if($old -and $old.Settings.Enabled -and !$TakeOver){throw 'Specify -TakeOver to replace the enabled task.'}
     $dest=Get-RegularDirectory $dest -Create
     # A scheduled SYSTEM task may only load code from an administrator-controlled tree.
     $trusted=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     $acl=Get-Acl -LiteralPath $dest
-    if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted){throw "Installationsordner hat keinen administrativen Besitzer: $dest"}
+    if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted){throw "The installation directory has a non-administrative owner: $dest"}
     $trustedWriters=$trusted+@('S-1-3-0')+@(Get-LocalAdministratorSid)
     $writeMask=[int]([Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership')
     foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
         if($ace.AccessControlType -eq 'Allow' -and ([int]$ace.FileSystemRights -band $writeMask) -and $ace.IdentityReference.Value -notin $trustedWriters){
-            throw "Schreibrecht fuer $($ace.IdentityReference) im Installationsordner $dest"
+            throw "$($ace.IdentityReference) has write access to the installation directory $dest"
         }
     }
     $entry=Join-Path $dest 'Invoke-Wsus.ps1'
@@ -132,7 +132,7 @@ function Register-Maintenance {
         if($old -and $old.Settings.Enabled){
             $null=Disable-ScheduledTask -InputObject $old
             $disabled=$true
-            if((Get-TaskExact $oldTask).State -eq 'Running'){throw 'Bisherige Aufgabe inzwischen gestartet'}
+            if((Get-TaskExact $oldTask).State -eq 'Running'){throw 'The previous task started during setup'}
         }
         if($TaskCredential){
             $null=Register-ScheduledTask -TaskName $taskName -TaskPath '\' -InputObject $task -User $TaskCredential.UserName -Password $TaskCredential.GetNetworkCredential().Password -Force
@@ -192,7 +192,7 @@ function Invoke-Wizard([string]$Only) {
     foreach($action in $actions){
         if(($action -eq 'DeclineExpiredUpdates' -and $cfg.NativeDeclineExpired -eq $false) -or
            ($action -eq 'DeclineSupersededUpdates' -and $cfg.NativeDeclineSuperseded -eq $false)){continue}
-        if(!$write){"Geplanter WSUS-Cleanup-Schritt: $action";continue}
+        if(!$write){"Planned WSUS cleanup step: $action";continue}
         # Each native web request has its own timeout. Re-evaluate the current
         # catalog on every call so committed work survives a later retry.
         $scope=New-Object Microsoft.UpdateServices.Administration.CleanupScope
@@ -232,9 +232,9 @@ function Remove-SyncHistory{
     [pscustomobject]@{Candidates=$n;Cutoff=$before}
 }
 function Remove-ProductById {
-    if($ProductId -eq [guid]::Empty){throw '-ProductId erforderlich'}
+    if($ProductId -eq [guid]::Empty){throw '-ProductId is required'}
     $category=@($wsus.GetUpdateCategories()|Where-Object {$_.Id -eq $ProductId -and [string]$_.Type -eq 'Product'})
-    if($category.Count -ne 1){throw 'Keine eindeutige Produktkategorie fuer diese GUID'}
+    if($category.Count -ne 1){throw 'Expected exactly one product category for this GUID'}
     if($write){
         $sql=@'
 SET XACT_ABORT ON;
@@ -260,11 +260,11 @@ function Invoke-SelectedTool {
             $wsus.GetComputerTargets() | Sort-Object FullDomainName | Select-Object FullDomainName,OSDescription,LastSyncTime,LastReportedStatusTime
         }
         'ResendReport' {
-            if($ReportId -notmatch '^\d{8}-\d{6}-[a-f0-9]{32}$'){throw '-ReportId muss eine bestehende Lauf-ID sein'}
+            if($ReportId -notmatch '^\d{8}-\d{6}-[a-f0-9]{32}$'){throw '-ReportId must identify an existing run'}
             $file=Get-Item -LiteralPath (Join-Path $reportRoot ($ReportId+'.json'))
-            if($file.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){throw 'Ungueltige Berichtsdatei'}
+            if($file.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){throw 'Invalid report file'}
             $original=Get-Content -LiteralPath $file.FullName -Encoding UTF8 -Raw|ConvertFrom-Json
-            if($original.Host -ine $cfg.HostName -or $original.Run -ne $ReportId){throw 'Bericht passt nicht zu Server oder Lauf-ID'}
+            if($original.Host -ine $cfg.HostName -or $original.Run -ne $ReportId){throw 'The report does not match the server or run ID'}
             if($write){
                 $body=Format-QueuedReport $original -Html:($cfg.Mail.Format -eq 'HTML')
                 $attach=if($cfg.Mail.AttachReport){if($cfg.Mail.AttachmentFormat -eq 'PDF'){
@@ -284,7 +284,7 @@ function Invoke-SelectedTool {
                 Remove-WsusIndexes
                 if(Get-TaskExact $taskName){Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false}
             }
-            'Eigene Aufgabe, eigener Trigger und eigene Zusatzindizes; Berichte und Sicherungen bleiben erhalten.'
+            'Remove the maintenance task, trigger and custom indexes. Keep reports and backups.'
         }
         'CleanEsdFiles' {
             $sql="SELECT f.FileDigest INTO #unused FROM dbo.tbFile f WHERE f.FileName LIKE '%.esd%' AND NOT EXISTS (SELECT 1 FROM dbo.tbFileForRevision l WHERE l.FileDigest=f.FileDigest);"
@@ -293,7 +293,7 @@ function Invoke-SelectedTool {
             }else{Invoke-Db ($sql+'SELECT COUNT_BIG(*) AS Candidates FROM #unused; DROP TABLE #unused;') -Rows}
         }
         'FixNonDssUpdate' {
-            if($UpdateId -eq [guid]::Empty){throw 'Betroffene Update-GUID als -UpdateId angeben'}
+            if($UpdateId -eq [guid]::Empty){throw 'Specify the affected update GUID with -UpdateId'}
             if(!$write){return (Invoke-Db 'SELECT u.UpdateID,r.RevisionNumber FROM dbo.tbUpdate u JOIN dbo.tbRevision r ON r.LocalUpdateID=u.LocalUpdateID AND r.IsLatestRevision=1 WHERE u.UpdateID=@id' @{id=$UpdateId} -Rows)}
             Invoke-Db @'
 SET NOCOUNT ON;
@@ -330,28 +330,28 @@ SELECT @id AS UpdateId,@matched AS NonDssFailure,@apply AS RequestedWrite;
         'GraphCertificate' {
             if($write){
                 New-SelfSignedCertificate -Subject 'CN=WSUS Maintenance Report' -CertStoreLocation 'Cert:\LocalMachine\My' -KeyAlgorithm RSA -KeyLength 3072 -KeyExportPolicy NonExportable -KeyUsage DigitalSignature -NotAfter (Get-Date).AddYears(1)|Select-Object Subject,Thumbprint,NotAfter
-            }else{'Erzeugt ein lokales Graph-Zertifikat. Oeffentlichen Schluessel in der eigenen App registrieren.'}
+            }else{'Create a local Graph certificate. Register the public key in your application.'}
         }
         'SaveMailCredential' {
-            $dest=switch($Setting){'SMTP'{$cfg.Mail.CredentialFile} 'GmailRefreshToken'{$cfg.Mail.GmailCredentialFile} 'GmailClientSecret'{$cfg.Mail.GmailClientSecretFile} default{throw '-Setting SMTP, GmailRefreshToken oder GmailClientSecret erforderlich'}}
-            if(!$dest -or [IO.Path]::GetExtension($dest) -ine '.clixml'){throw 'Lokalen CredentialFile-Pfad mit Erweiterung .clixml konfigurieren'}
+            $dest=switch($Setting){'SMTP'{$cfg.Mail.CredentialFile} 'GmailRefreshToken'{$cfg.Mail.GmailCredentialFile} 'GmailClientSecret'{$cfg.Mail.GmailClientSecretFile} default{throw 'Set -Setting to SMTP, GmailRefreshToken or GmailClientSecret'}}
+            if(!$dest -or [IO.Path]::GetExtension($dest) -ine '.clixml'){throw 'Configure a local CredentialFile path ending in .clixml'}
             $null=Get-RegularDirectory (Split-Path $dest -Parent) -Create:$write
-            if($write){$cred=Get-Credential -Message 'Mailkonto bzw. Token im Kennwortfeld (DPAPI, an diesen Benutzer gebunden)';if(!$cred){throw 'Abgebrochen'};try{$cred|Export-Clixml -LiteralPath $dest -NoClobber}finally{$cred.Password.Dispose()}}
-            'DPAPI CurrentUser: Der Mailversand muss unter derselben Identitaet erfolgen.'
+            if($write){$cred=Get-Credential -Message 'Enter the mail account password or token in the password field (DPAPI, current user)';if(!$cred){throw 'Canceled'};try{$cred|Export-Clixml -LiteralPath $dest -NoClobber}finally{$cred.Password.Dispose()}}
+            'DPAPI CurrentUser requires the same identity to send mail.'
         }
         'ObsoleteUpdates' {Invoke-Wizard $Tool}
         'CompressRevisions' {Invoke-Wizard $Tool}
         'OsData' {Invoke-Db 'SELECT c.FullDomainName,d.OSDescription,d.OSMajorVersion,d.OSMinorVersion,d.OSBuildNumber,d.OldProductType,d.NewProductType FROM dbo.tbComputerTarget c JOIN dbo.tbComputerTargetDetail d ON c.TargetID=d.TargetID' -Rows}
         'ResetOsLabels' {
             if($write){Invoke-Db 'SET XACT_ABORT ON; BEGIN TRAN; DROP TRIGGER IF EXISTS dbo.WsusMaintenance_WsusOsLabel; UPDATE dbo.tbComputerTargetDetail SET OSDescription=NULL WHERE OSDescription IS NOT NULL; COMMIT;'}
-            'OS-Beschreibungen leeren und eigenen Trigger entfernen'
+            'Clear OS descriptions and remove the maintenance trigger'
         }
         'LegacyEsd' {
             Invoke-Db "SELECT u.UpdateID,r.RevisionID,f.FileName,f.IsEncrypted,CASE WHEN f.IsEncrypted=1 THEN 'EncryptedWithoutKey' ELSE 'LegacyBuildWithoutKey' END AS Finding FROM dbo.tbFile f JOIN dbo.tbFileForRevision l ON l.FileDigest=f.FileDigest JOIN dbo.tbRevision r ON r.RevisionID=l.RevisionID JOIN dbo.tbUpdate u ON u.LocalUpdateID=r.LocalUpdateID JOIN dbo.tbProperty p ON p.RevisionID=r.RevisionID WHERE p.PublicationState=0 AND f.DecryptionKey IS NULL AND (f.IsEncrypted=1 OR f.FileName LIKE '%14393%.esd' OR f.FileName LIKE '%15063%.esd' OR f.FileName LIKE '%16299%.esd')" -Rows
         }
         'BrokenRevisions' {
             if($write){
-                if($RevisionId -le 0 -or $UpdateId -eq [guid]::Empty){throw 'Gezielte Reparatur braucht -RevisionId und -UpdateId'}
+                if($RevisionId -le 0 -or $UpdateId -eq [guid]::Empty){throw 'Targeted repair requires -RevisionId and -UpdateId'}
                 Repair-DriverRevision $RevisionId $UpdateId
             }
             Invoke-Db "SELECT r.RevisionID,u.UpdateID,u.UpdateTypeID FROM dbo.tbRevision r JOIN dbo.tbUpdate u ON u.LocalUpdateID=r.LocalUpdateID WHERE NOT EXISTS(SELECT 1 FROM dbo.tbProperty p WHERE p.RevisionID=r.RevisionID)" -Rows
@@ -387,7 +387,7 @@ SELECT @id AS UpdateId,@matched AS NonDssFailure,@apply AS RequestedWrite;
         'SetMime' {Set-WsusMime $Setting $Value Set}
         'RemoveMime' {Set-WsusMime $Setting '' Remove}
         'ResetEsd' {Set-WsusMime '.esd' '' Reset}
-        'TestMail' {if($write){Send-ReportMail "Testnachricht von $env:COMPUTERNAME." 'WSUS Maintenance Mailtest' ''};"Mailprovider: $($cfg.Mail.Provider)"}
+        'TestMail' {if($write){Send-ReportMail "Test message from $env:COMPUTERNAME." 'WSUS Maintenance mail test' ''};"Mail provider: $($cfg.Mail.Provider)"}
         'StartServices' {
             if($write){Start-Service 'MSSQL$MICROSOFT##WID';Start-Service WsusService;if((Get-WebAppPoolState WsusPool).Value -ne 'Started'){Start-WebAppPool WsusPool}}
             Get-Service 'MSSQL$MICROSOFT##WID',WsusService|Select-Object Name,Status
@@ -400,13 +400,13 @@ SELECT @id AS UpdateId,@matched AS NonDssFailure,@apply AS RequestedWrite;
 
 function Test-SusDatabase {
     $errorsFound=@(Invoke-Db 'DBCC CHECKDB(SUSDB) WITH TABLERESULTS,NO_INFOMSGS,ALL_ERRORMSGS' -Rows)
-    if($errorsFound.Count){throw ("DBCC CHECKDB meldet {0} Befunde. Erster Befund: {1}" -f $errorsFound.Count,($errorsFound[0]|ConvertTo-Json -Compress))}
-    'DBCC CHECKDB ohne gemeldete Konsistenzfehler'
+    if($errorsFound.Count){throw ("DBCC CHECKDB returned {0} findings. First finding: {1}" -f $errorsFound.Count,($errorsFound[0]|ConvertTo-Json -Compress))}
+    'DBCC CHECKDB reported no consistency errors'
 }
 function Repair-SusDatabase {
     $level=if($AllowDataLoss){'REPAIR_ALLOW_DATA_LOSS'}else{'REPAIR_REBUILD'}
-    if(!$write){return "Manueller DBCC-Reparaturmodus $level; bestehende SUSDB-Verbindungen werden beendet."}
-    if(!$script:verifiedBackup){throw 'Verifizierte Sicherung fehlt'}
+    if(!$write){return "Manual DBCC repair mode $level will terminate existing SUSDB connections."}
+    if(!$script:verifiedBackup){throw 'A verified backup is required'}
     # Separate connection in master; release single-user mode even on DBCC failure.
     $builder=[Data.SqlClient.SqlConnectionStringBuilder]::new($connection.ConnectionString)
     $builder.InitialCatalog='master'
@@ -428,7 +428,7 @@ function Repair-SusDatabase {
     }finally{$admin.Dispose()}
 }
 function Switch-OsLabelTrigger {
-    if(!$script:verifiedBackup){throw 'Verifizierte Sicherung fehlt'}
+    if(!$script:verifiedBackup){throw 'A verified backup is required'}
     Invoke-Db 'SET XACT_ABORT ON; BEGIN TRANSACTION;'
     try{
         Invoke-Db "IF EXISTS(SELECT 1 FROM sys.triggers WHERE name=N'AJTek_trOnUpdatingComputerTarget' AND parent_id=OBJECT_ID('dbo.tbComputerTargetDetail') AND is_disabled=0) DISABLE TRIGGER dbo.AJTek_trOnUpdatingComputerTarget ON dbo.tbComputerTargetDetail;"
@@ -469,30 +469,30 @@ function Invoke-Routine {
 
 function Open-SusConnection {
     $setup=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Update Services\Server\Setup'
-    if($setup.SqlDatabaseName -ine 'SUSDB' -or $setup.SqlServerName -notlike '*MICROSOFT##WID*'){throw 'Konfiguration erwartet lokale WID/SUSDB'}
+    if($setup.SqlDatabaseName -ine 'SUSDB' -or $setup.SqlServerName -notlike '*MICROSOFT##WID*'){throw 'The configuration requires a local WID instance with SUSDB'}
     $s=[Data.SqlClient.SqlConnection]::new('Server=np:\\.\pipe\MICROSOFT##WID\tsql\query;Database=SUSDB;Integrated Security=true;Connect Timeout=15;Application Name=WSUS Maintenance')
     try{$s.Open();return $s}catch{$s.Dispose();throw}
 }
 function Render-Report([switch]$Html){
-    $rows=@($steps|ForEach-Object {[pscustomobject]@{Schritt=$_.Name;Status=$_.State;Details=if($_.Error){$_.Error}else{($_.Result|ConvertTo-Json -Compress -Depth 6)}}})
-    if($run.Error){$rows+= [pscustomobject]@{Schritt='Lauf';Status='Failed';Details=$run.Error}}
-    if($run.SyncError){$rows+= [pscustomobject]@{Schritt='Synchronisation wieder starten';Status='Failed';Details=$run.SyncError}}
-    if($run.MailError){$rows+= [pscustomobject]@{Schritt='Mail';Status='Failed';Details=$run.MailError}}
+    $rows=@($steps|ForEach-Object {[pscustomobject]@{Step=$_.Name;Status=$_.State;Details=if($_.Error){$_.Error}else{($_.Result|ConvertTo-Json -Compress -Depth 6)}}})
+    if($run.Error){$rows+= [pscustomobject]@{Step='Run';Status='Failed';Details=$run.Error}}
+    if($run.SyncError){$rows+= [pscustomobject]@{Step='Resume synchronization';Status='Failed';Details=$run.SyncError}}
+    if($run.MailError){$rows+= [pscustomobject]@{Step='Mail';Status='Failed';Details=$run.MailError}}
     if($Html){return (($rows|ConvertTo-Html -Title "WSUS $($run.Host) $($run.State)" -PreContent "<h1>WSUS $($run.Host) $($run.State)</h1>") -join [Environment]::NewLine)}
-    return (($rows|ForEach-Object {"$($_.Schritt) [$($_.Status)] $($_.Details)"}) -join [Environment]::NewLine)
+    return (($rows|ForEach-Object {"$($_.Step) [$($_.Status)] $($_.Details)"}) -join [Environment]::NewLine)
 }
 
 function Export-PdfReport([string]$File){
-    # Minimal multi-page text PDF; WinAnsi covers German report labels.
+    # Use WinAnsi for the built-in Courier font in the multi-page PDF.
     $enc=[Text.Encoding]::GetEncoding(1252)
     $rows=@(
         "WSUS Maintenance - $($run.Host)"
         $run.StartUTC
         "Status: $($run.State)"
-        "Bericht: $($run.Run)"
+        "Report: $($run.Run)"
         foreach($s in $steps){
             "$($s.State) - $($s.Name)"
-            if($s.Error){"Fehler: $($s.Error)"}
+            if($s.Error){"Error: $($s.Error)"}
             foreach($item in $s.Result){ConvertTo-Json -InputObject $item -Depth 10 -Compress}
         }
         $run.Error
@@ -533,7 +533,7 @@ $mutex=[Threading.Mutex]::new($false,'Global\WsusMaintenance.Run')
 $locked=$false
 try{
     try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
-    if(!$locked){throw 'Andere Instanz der WsusMaintenance-Wartung aktiv'}
+    if(!$locked){throw 'Another WSUS maintenance instance is running'}
     if($write -and $Mode -in 'First','Daily','Monthly','Quarterly','Scheduled'){Write-WsusEvent 4100}
     $period=Get-RunPeriod $cfg (Get-Date) $Mode
     if($Mode -in 'Scheduled','Audit'){
@@ -546,7 +546,7 @@ try{
                 if((Get-RunPeriod $cfg $due Scheduled) -eq $SimulateMissed){break}
                 $first=$first.AddMonths(1)
             }
-            if($i -eq 12){throw 'Keine entsprechende Periode im Kalender'}
+            if($i -eq 12){throw 'No matching period in the calendar'}
             $today=$due.AddDays(1)
             $history=@()
         }else{$history=@(Read-WsusCalendarHistory $reportRoot $first)}
@@ -574,13 +574,13 @@ try{
         $old=Get-TaskExact $oldTask
         $changesWsus=$Mode -ne 'Tools' -or $Tool -notin 'GetSetting','Health','Statistics','CheckDB','LegacyEsd','BrokenRevisions','OsData','Products','TaskInfo','ListTools','TestMail','GmailAuthorize','GraphCertificate','SaveMailCredential','ClientReports','ResendReport'
         $backupOnly=$Mode -eq 'Tools' -and $Tool -eq 'Backup'
-        if($write -and $changesWsus -and $old -and ($old.State -eq 'Running' -or ($old.Settings.Enabled -and !$backupOnly))){throw 'Bestehende WSUS-Wartung aktiv. Uebernahme noch ausstehend.'}
+        if($write -and $changesWsus -and $old -and ($old.State -eq 'Running' -or ($old.Settings.Enabled -and !$backupOnly))){throw 'An existing WSUS maintenance task is active. Complete the takeover first.'}
         if($write -and $Mode -in 'First','Daily','Monthly','Quarterly','Scheduled'){
             Step 'WID and WsusPool' {
                 $wid=Get-Service 'MSSQL$MICROSOFT##WID'
                 if($wid.Status -ne 'Running'){Start-Service -InputObject $wid}
                 if((Get-WebAppPoolState WsusPool).Value -ne 'Started'){Start-WebAppPool WsusPool}
-                'WID und Anwendungspool verfuegbar'
+                'WID and the application pool are available'
             }
         }
         if($Mode -eq 'Tools' -and $Tool -in 'StartServices','TestMail','TaskInfo','SetMime','RemoveMime','ResetEsd','ListTools','GmailAuthorize','GraphCertificate','SaveMailCredential','ResendReport'){
@@ -588,15 +588,15 @@ try{
         }else{
             $connection=Open-SusConnection
             $identity=Invoke-Db "SELECT CONVERT(nvarchar(128),SERVERPROPERTY('MachineName')) AS HostName,DB_NAME() AS DbName" -Rows
-            if($identity.HostName -ine $cfg.HostName -or $identity.DbName -ne 'SUSDB'){throw 'SQL-Ziel stimmt nicht'}
+            if($identity.HostName -ine $cfg.HostName -or $identity.DbName -ne 'SUSDB'){throw 'Unexpected SQL target'}
             $databaseOnly=$Mode -eq 'Tools' -and $Tool -in 'Backup','Statistics','Reindex','Optimize','DuplicateIndexes','Detectoids','Orphans','NonDssGroups','Shrink','CheckDB','RepairDB','OsLabels','RemoveOsTrigger','RemoveOwnIndexes','SyncHistory','LegacyEsd','BrokenRevisions','OsData','ResetOsLabels','CleanEsdFiles','Retire'
             if(!$databaseOnly){
                 Import-Module UpdateServices -ErrorAction Stop
                 $wsus=Get-WsusServer -Name $cfg.Fqdn -PortNumber $cfg.TlsPort -UseSsl
                 $wsus.PreferredCulture='en'
-                if($wsus.Name.Split('.')[0] -ine $cfg.HostName){throw 'WSUS-Ziel stimmt nicht'}
+                if($wsus.Name.Split('.')[0] -ine $cfg.HostName){throw 'Unexpected WSUS target'}
                 $subscription=$wsus.GetSubscription()
-                if($write -and $wsus.GetConfiguration().IsReplicaServer){throw 'Schreibmodus fuer diesen Standalone-Server vorgesehen'}
+                if($write -and $wsus.GetConfiguration().IsReplicaServer){throw 'Write mode requires a standalone server'}
             }
             if($Mode -eq 'Tools'){
                 if($write -and ($Tool -in 'Optimize','DuplicateIndexes','BrokenRevisions','Detectoids','Orphans','NonDssGroups','FixNonDssUpdate','RepairDB','RemoveProduct','RemoveOwnIndexes','RemoveOsTrigger','ResetOsLabels','Drivers','DeclinedFiles','Shrink','CleanEsdFiles','Retire' -or ($Tool -eq 'OsLabels' -and $TakeOver))){Step 'Backup before tool operation' {Backup-SusDatabase}}
@@ -607,14 +607,14 @@ try{
                 Step 'Last upstream synchronization and free disk space' {Get-SyncAndStorage}
                 if($write -and $cfg.RenameComputers -and !($period -eq 'First' -and $TakeOver)){
                     $legacyTrigger=Invoke-Db "SELECT name FROM sys.triggers WHERE parent_id=OBJECT_ID('dbo.tbComputerTargetDetail') AND is_disabled=0 AND name LIKE N'AJTek%'" -Rows
-                    if($legacyTrigger){throw 'Aktiver bisheriger OS-Trigger: zuerst Tools -Tool OsLabels -Apply -TakeOver ausfuehren.'}
+                    if($legacyTrigger){throw 'A previous OS trigger is active. Run -Mode Tools -Tool OsLabels -Apply -TakeOver first.'}
                 }
                 if($write -and [string]$subscription.GetSynchronizationStatus() -ne 'NotProcessing'){
                     $subscription.StopSynchronization()
                     $script:syncStopped=$true
                     $deadline=(Get-Date).AddSeconds(90)
                     while([string]$subscription.GetSynchronizationStatus() -ne 'NotProcessing'){
-                        if((Get-Date) -gt $deadline){throw 'Synchronisation noch aktiv'}
+                        if((Get-Date) -gt $deadline){throw 'Synchronization is still active'}
                         Start-Sleep -Seconds 2
                     }
                 }
@@ -665,4 +665,4 @@ finally{
         throw
     }finally{if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()}
 }
-if($run.State -in 'Failed','MailFailed'){throw "WSUS-Wartung: $($run.Error) $($run.MailError) $($run.SyncError) | $jsonPath"}
+if($run.State -in 'Failed','MailFailed'){throw "WSUS maintenance: $($run.Error) $($run.MailError) $($run.SyncError) | $jsonPath"}
