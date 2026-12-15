@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.6.2 - 2026-12-15
+
+### Fixed
+
+- Correlate IIS errors with WSUS cookie expiry and successful retries. Keep the raw failure count, source lines and unresolved failures in the journal.
+- Use the WSUS synchronization timestamp to identify recently active clients. An IP address alone cannot establish client activity.
+- Include inconsistent timestamps, failed or unfinished steps and recorded errors in the journal reader's problem filter.
+- Translate operator messages, report headings, health expectations and test descriptions to English. Existing task and configuration names remain compatible.
+
 ## 1.6.1 - 2026-12-07
 
 **Release download update (2026-12-07).** The installable ZIP includes the revised README and credits Andreas K. throughout the package. Verify it with the checksum file attached to this release.
