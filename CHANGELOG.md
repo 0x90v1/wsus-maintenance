@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.7.0 - 2026-12-15
+
+### Added
+
+- Provide an opt-in approval command for new synchronized updates. Exclude Preview and Beta releases before granting installation approval, preserve existing decisions and journal each run.
+
 ## 1.6.2 - 2026-12-15
 
 ### Fixed

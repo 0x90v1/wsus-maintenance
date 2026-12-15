@@ -359,4 +359,53 @@ $wizard=Import-TestFunction 'Invoke-Wizard'
     & $routine
     Assert-Case 'Legacy first run retains driver cleanup' ('Initial driver cleanup' -in $sequence)
 }
+foreach($title in 'Microsoft Edge-Beta Channel','Microsoft 365 (Preview)','Beta 2','Windows 11 Preview','Defender Beta Channel'){
+    Assert-Case "Exclude $title" (Test-WsusPrerelease ([pscustomobject]@{Title=$title;IsBeta=$false}))
+}
+foreach($title in 'Security Update','Intelligence Update','Stable Channel','Alphabetical'){
+    Assert-Case "Keep $title" (!(Test-WsusPrerelease ([pscustomobject]@{Title=$title;IsBeta=$false})))
+}
+Assert-Case 'Honor the WSUS beta flag' (Test-WsusPrerelease ([pscustomobject]@{Title='Release';IsBeta=$true}))
+
+
+# Exercise the actual decision loop with in-memory update and group objects.
+& {
+    $source=$asts['Invoke-WsusApprovals.ps1']
+    $loop=$source.Find({param($n) $n -is [Management.Automation.Language.ForEachStatementAst] -and $n.Condition.Extent.Text -eq '$updates'},$true)
+    if(!$loop){throw 'Missing approval loop'}
+    function Write-ApprovalRecord($Data){}
+    function Save-ApprovalState($Data){}
+    $sub=[pscustomobject]@{}
+    $sub|Add-Member ScriptMethod GetSynchronizationStatus {'NotProcessing'}
+    $byClass=@{'security'=@{a=[pscustomobject]@{Id='a'};b=[pscustomobject]@{Id='b'}}}
+    $state=[pscustomobject]@{Pending=$null}
+    $Apply=$true
+    $summary=@{ApprovedGroups=0;Eligible=0;Skipped=0;Excluded=0}
+    $updates=@(foreach($name in 'Release','Beta','Preview','Existing','Declined','License','Revision','Other'){
+        $item=[pscustomobject]@{Id=[pscustomobject]@{UpdateId=[guid]::NewGuid();RevisionNumber=1};Title=$name
+            IsLatestRevision=$true;HasEarlierRevision=($name -eq 'Revision');IsApproved=($name -eq 'Existing')
+            IsDeclined=($name -eq 'Declined');PublicationState='Published';RequiresLicenseAgreementAcceptance=($name -eq 'License')
+            Targets=[Collections.Generic.List[object]]::new()}
+        $item|Add-Member ScriptMethod GetUpdateClassification {if($this.Title -eq 'Other'){@{Id='other'}}else{@{Id='security'}}}
+        $item|Add-Member ScriptMethod GetUpdateApprovals {$this.Targets.ToArray()}
+        $item|Add-Member ScriptMethod Approve {param($action,$group)
+            $decision=[pscustomobject]@{Action=$action;ComputerTargetGroupId=$group.Id}
+            $this.Targets.Add($decision)
+            $decision
+        }
+        $item
+    })
+    $process=[scriptblock]::Create($loop.Extent.Text)
+    & $process
+    Assert-Case 'Only new stable releases reach the target groups' ($summary.ApprovedGroups -eq 2 -and $updates[0].Targets.Count -eq 2)
+    Assert-Case 'Respect scope, prior decisions and licenses' ($summary.Skipped -eq 5 -and $summary.Excluded -eq 2)
+    $updates=@($updates[0])
+    $updates[0].Targets.RemoveAt(0)
+    $state.Pending=@{Id=$updates[0].Id.UpdateId.ToString();Revision=1}
+    & $process
+    Assert-Case 'Resume only missing approvals' ($summary.ApprovedGroups -eq 3 -and $updates[0].Targets.Count -eq 2 -and !$state.Pending)
+    & $process
+    Assert-Case 'Preserve existing decisions on retry' ($summary.ApprovedGroups -eq 3)
+}
+
 "OK: $tested offline checks, PowerShell $($PSVersionTable.PSVersion)"
