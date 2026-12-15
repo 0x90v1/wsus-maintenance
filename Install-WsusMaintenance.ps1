@@ -5,7 +5,7 @@
 Installs or upgrades the complete local WSUS Maintenance package.
 .DESCRIPTION
 Fresh interactive installs ask for site settings and explicit decline rules.
-Use -ConfigPath for unattended installs. Upgrades preserve Wartung.json unless
+Use -ConfigPath for unattended installs. Upgrades preserve Maintenance.json unless
 you explicitly supply a replacement. Task registration is opt-in.
 #>
 [CmdletBinding(SupportsShouldProcess)]
@@ -16,16 +16,83 @@ param(
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'WsusOperations.ps1')
-$root=Join-Path $env:ProgramFiles 'WSUS Wartung'
-$configFile=Join-Path $root 'Wartung.json'
+$root=Join-Path $env:ProgramFiles 'WSUS Maintenance'
+$configFile=Join-Path $root 'Maintenance.json'
 $package=(Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'Package.psd1')).Files
+# Releases before 1.8 used the last word of the installation directory for
+# both JSON names. Identify the installed layout without loading its scripts.
+function Find-PreviousSite {
+    if(!(Test-Path -LiteralPath $env:ProgramFiles)){return}
+    $sites=@(foreach($folder in Get-ChildItem -LiteralPath $env:ProgramFiles -Directory -Filter 'WSUS *' -Force){
+        if($folder.FullName -ieq $root -or $folder.Name -notmatch '^WSUS ([a-z]+)$' -or ($folder.Attributes -band 1024)){continue}
+        $stem=$Matches[1]
+        $site=Join-Path $folder.FullName ($stem+'.json')
+        if(!(Test-Path -LiteralPath $site -PathType Leaf) -or !(Test-Path -LiteralPath (Join-Path $folder.FullName 'Invoke-Wsus.ps1') -PathType Leaf)){continue}
+        $versionFile=Join-Path $folder.FullName VERSION
+        if(!(Test-Path -LiteralPath $versionFile -PathType Leaf) -or ((Get-Item -LiteralPath $versionFile -Force).Attributes -band 1024) -or
+           ([IO.File]::ReadAllText($versionFile)).Trim() -notmatch '^1\.[567]\.\d+$'){throw 'Review the previous installation version'}
+        if((Test-Path -LiteralPath (Join-Path $folder.FullName 'Maintenance.json')) -or
+           (Test-Path -LiteralPath (Join-Path $folder.FullName 'Maintenance.example.json'))){throw 'Conflicting configuration files'}
+        [pscustomobject]@{Directory=$folder.FullName;Name=$folder.Name;Config=$site;Example=($stem+'.example.json')}
+    })
+    if($sites.Count -gt 1 -or ($sites.Count -and (Test-Path -LiteralPath $root))){throw 'Multiple installation directories found. Resolve the conflict before installing.'}
+    $sites
+}
+
+function Get-MigrationTasks($Site){
+    $found=@(Get-ScheduledTask|Where-Object {
+        $_.TaskName -in $Site.Name,'WSUS Maintenance' -or
+        ($_.Actions.Arguments -join ' ').IndexOf($Site.Directory+'\',[StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+        $_.Actions.WorkingDirectory -contains $Site.Directory
+    })
+    foreach($task in $found){
+        $daily=$task.TaskName -eq $Site.Name
+        $entry=if($daily){'Invoke-Wsus.ps1'}else{'Invoke-WsusApprovals.ps1'}
+        $act=$task.Actions[0]
+        $oldScript=Join-Path $Site.Directory $entry
+        $argumentPattern='^(?:-NoLogo )?-NoProfile -NonInteractive -File "'+[regex]::Escape($oldScript)+'" '
+        $argumentPattern+=if($daily){'-Mode Scheduled -Apply$'}else{'-RuleIds "?[0-9,]+"? -SinceUtc "?[0-9T:Z-]+"? -Apply$'}
+        if($act.Arguments -notmatch $argumentPattern -or $task.TaskPath -ne '\' -or $task.TaskName -eq 'WSUS Maintenance' -or $task.Actions.Count -ne 1 -or
+           $task.State -notin 'Ready','Disabled' -or $task.Principal.UserId -notin 'SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM' -or
+           $act.Execute -ine "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -or
+           $act.WorkingDirectory -ine $Site.Directory -or !$act.Arguments.Contains('"'+$oldScript+'"') -or
+           (!$daily -and $task.TaskName -match [regex]::Escape($Site.Name))){throw "Review the task before migration: $($task.TaskName)"}
+        $original=Export-ScheduledTask -TaskPath '\' -TaskName $task.TaskName
+        $xml=[xml]$original
+        $newName=if($daily){'WSUS Maintenance'}else{$task.TaskName}
+        $xml.Task.RegistrationInfo.URI='\'+$newName
+        $xml.Task.RegistrationInfo.Author='Andreas K.'
+        $xml.Task.RegistrationInfo.Description=if($daily){'Local WSUS maintenance and verification'}else{'Approve eligible WSUS releases after synchronization'}
+        $xml.Task.Actions.Exec.WorkingDirectory=$root
+        $xml.Task.Actions.Exec.Arguments=$act.Arguments.Replace($oldScript,(Join-Path $root $entry))
+        [pscustomobject]@{Name=$task.TaskName;NewName=$newName;Original=$original;Updated=$xml.OuterXml;Enabled=[bool]$task.Settings.Enabled}
+    }
+}
+
+function Set-SiteLayout($Site,[switch]$Restore){
+    if($Restore){
+        if(Test-Path -LiteralPath $configFile){[IO.File]::Move($configFile,(Join-Path $root ([IO.Path]::GetFileName($Site.Config))))}
+        if(Test-Path -LiteralPath (Join-Path $root 'Maintenance.example.json')){
+            [IO.File]::Move((Join-Path $root 'Maintenance.example.json'),(Join-Path $root $Site.Example))
+        }
+        [IO.Directory]::Move($root,$Site.Directory)
+        return
+    }
+    [IO.Directory]::Move($Site.Directory,$root)
+    try{
+        [IO.File]::Move((Join-Path $root ([IO.Path]::GetFileName($Site.Config))),$configFile)
+        $example=Join-Path $root $Site.Example
+        if(Test-Path -LiteralPath $example){[IO.File]::Move($example,(Join-Path $root 'Maintenance.example.json'))}
+    }catch{Set-SiteLayout $Site -Restore;throw}
+}
+
 function Read-Answer([string]$Prompt,[string]$Default){
     $answer=Read-Host "$Prompt [$Default]"
     if([string]::IsNullOrWhiteSpace($answer)){return $Default}
     $answer.Trim()
 }
 function New-SiteConfig {
-    $cfg=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot 'Wartung.example.json')|ConvertFrom-Json
+    $cfg=Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot 'Maintenance.example.json')|ConvertFrom-Json
     $cfg.HostName=$env:COMPUTERNAME
     $cfg.Fqdn=Read-Answer 'DNS name on the WSUS HTTPS certificate' ([Net.Dns]::GetHostEntry($env:COMPUTERNAME).HostName)
     $cfg.TlsPort=[int](Read-Answer 'WSUS HTTPS port' '8531')
@@ -59,7 +126,7 @@ function New-SiteConfig {
     $cfg
 }
 function Test-SiteConfig($site){
-    $template=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Wartung.example.json') -Encoding UTF8 -Raw|ConvertFrom-Json
+    $template=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Maintenance.example.json') -Encoding UTF8 -Raw|ConvertFrom-Json
     foreach($key in $template.PSObject.Properties.Name){
         if($key -in 'NativeDeclineExpired','NativeDeclineSuperseded','ProtectApprovedUpdates','FirstDriverCleanup'){continue}
         if(!$site.PSObject.Properties[$key]){throw "Configuration key missing: $key"}
@@ -79,7 +146,8 @@ foreach($name in $package){
     if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid package file: $name"}
 }
 $null=Get-RegularDirectory $root
-$existing=Test-Path -LiteralPath $configFile
+$migration=Find-PreviousSite
+$existing=$null -ne $migration -or (Test-Path -LiteralPath $configFile)
 if((Test-Path -LiteralPath $root) -and !$existing){
     $unexpected=@(Get-ChildItem -LiteralPath $root -Force|Where-Object {
         $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -88,7 +156,7 @@ if((Test-Path -LiteralPath $root) -and !$existing){
     if($unexpected.Count){throw 'Destination contains existing files without a site configuration. Run setup from an extracted source directory outside Program Files.'}
 }
 if($ConfigPath -or $existing){
-    $configSource=if($ConfigPath){$ConfigPath}else{$configFile}
+    $configSource=if($ConfigPath){$ConfigPath}elseif($migration){$migration.Config}else{$configFile}
     $item=Get-Item -LiteralPath $configSource
     if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Configuration is a link'}
     $configBytes=[IO.File]::ReadAllBytes($item.FullName)
@@ -99,7 +167,7 @@ if($ConfigPath -or $existing){
     $configBytes=[Text.UTF8Encoding]::new($false).GetBytes(($cfg|ConvertTo-Json -Depth 20))
 }
 Test-SiteConfig $cfg
-$plan=[pscustomobject]@{Destination=$root;Version=([IO.File]::ReadAllText((Join-Path $PSScriptRoot VERSION))).Trim()
+$plan=[pscustomobject]@{Destination=$root;PreviousDirectory=$migration.Directory;Version=([IO.File]::ReadAllText((Join-Path $PSScriptRoot VERSION))).Trim()
     Server=$cfg.Fqdn;Backup=$cfg.BackupDirectory;Keep=$cfg.KeepBackups;Start=$cfg.TaskTime;RegisterTask=[bool]$RegisterTask
     PreserveConfig=($existing -and !$ConfigPath);CustomDeclines=@(foreach($rule in $cfg.Filters.PSObject.Properties){if($rule.Value){$rule.Name}})
     NativeExpired=($cfg.NativeDeclineExpired -ne $false);NativeSuperseded=($cfg.NativeDeclineSuperseded -ne $false)
@@ -116,6 +184,10 @@ if($setup.SqlDatabaseName -ine 'SUSDB' -or $setup.SqlServerName -notlike '*MICRO
 $mutex=[Threading.Mutex]::new($false,'Global\WsusMaintenance.Run')
 $locked=$false
 $previous=@{}
+$migratingTasks=@()
+$movedSite=$false
+$paused=[Collections.Generic.List[string]]::new()
+$updatedTasks=[Collections.Generic.List[string]]::new()
 $changed=[Collections.Generic.List[string]]::new()
 $movedReports=[Collections.Generic.List[string]]::new()
 # Only retire exact, unmodified helpers from the previous release.
@@ -136,15 +208,29 @@ function Write-AtomicFile([string]$Path,[byte[]]$Bytes){
 try{
     try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
     if(!$locked){throw 'Another maintenance or installation is running'}
+    if($migration){
+        $current=Find-PreviousSite
+        if(!$current -or $current.Directory -ine $migration.Directory){throw 'Previous site changed during setup'}
+        if($PSScriptRoot -ieq $migration.Directory -or $PSScriptRoot.StartsWith($migration.Directory+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Extract the new package outside the existing installation'}
+        if(@(Get-ChildItem -LiteralPath $migration.Directory -Force|Where-Object {$_.Attributes -band 1024}).Count){throw 'Unexpected link in previous installation'}
+        $migratingTasks=@(Get-MigrationTasks $migration)
+        if($RegisterTask -and @($migratingTasks|Where-Object NewName -eq 'WSUS Maintenance').Count){throw 'An existing task will migrate automatically. Omit -RegisterTask.'}
+        foreach($task in $migratingTasks){
+            if($task.Enabled){$null=Disable-ScheduledTask -TaskName $task.Name -TaskPath '\';$paused.Add($task.Name)}
+            if((Get-ScheduledTask -TaskName $task.Name -TaskPath '\').State -ne 'Disabled'){throw 'Task became busy during migration'}
+        }
+        Set-SiteLayout $migration
+        $movedSite=$true
+    }
     $logs=Get-PrivateReportDirectory $root
     if(!$existing -and (Test-Path -LiteralPath $configFile)){throw 'Configuration appeared during setup. Retry to preserve it.'}
-    foreach($name in @($package)+@('Wartung.json')){
+    foreach($name in @($package)+@('Maintenance.json')){
         $dest=Join-Path $root $name
         if(Test-Path -LiteralPath $dest){
             $f=Get-Item -LiteralPath $dest -Force
             if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Invalid destination: $name"}
         }
-        if($name -eq 'Wartung.json'){
+        if($name -eq 'Maintenance.json'){
             if($plan.PreserveConfig){
                 if([Convert]::ToBase64String([IO.File]::ReadAllBytes($dest)) -cne [Convert]::ToBase64String($configBytes)){throw 'Site settings changed during setup; retry'}
                 continue
@@ -181,6 +267,16 @@ try{
     $entry=Join-Path $root 'Invoke-Wsus.ps1'
     & $entry -Mode Audit
     if($RegisterTask){& $entry -Mode InstallTask -Apply -Confirm:$false}
+    foreach($task in $migratingTasks){
+        $null=Register-ScheduledTask -TaskName $task.NewName -TaskPath '\' -Xml $task.Updated -Force:($task.Name -eq $task.NewName)
+        $updatedTasks.Add($task.NewName)
+        $check=Get-ScheduledTask -TaskName $task.NewName -TaskPath '\'
+        if($check.Actions.WorkingDirectory -ine $root -or $check.Actions.Arguments -cne ([xml]$task.Updated).Task.Actions.Exec.Arguments -or
+           [bool]$check.Settings.Enabled -ne $task.Enabled){throw 'Task readback failed'}
+    }
+    foreach($task in $migratingTasks){
+        if($task.Name -ne $task.NewName){Unregister-ScheduledTask -TaskName $task.Name -TaskPath '\' -Confirm:$false}
+    }
 }catch{
     foreach($name in $movedReports){
         [IO.File]::Move((Join-Path $logs $name),(Join-Path $root $name))
@@ -189,6 +285,13 @@ try{
         $dest=Join-Path $root $name
         if($previous.ContainsKey($name)){Write-AtomicFile $dest $previous[$name]}
         elseif([IO.File]::Exists($dest)){[IO.File]::Delete($dest)}
+    }
+    if($movedSite){Set-SiteLayout $migration -Restore}
+    foreach($task in $migratingTasks){
+        if($task.NewName -in $updatedTasks){
+            if($task.Name -ne $task.NewName){Unregister-ScheduledTask -TaskPath '\' -TaskName $task.NewName -Confirm:$false}
+            $null=Register-ScheduledTask -TaskName $task.Name -TaskPath '\' -Xml $task.Original -Force
+        }elseif($task.Name -in $paused){$null=Enable-ScheduledTask -TaskName $task.Name -TaskPath '\'}
     }
     throw
 }finally{

@@ -25,7 +25,7 @@ function Get-LocalAdministratorSid {
 
 function Get-PrivateReportDirectory([string]$Path){
     $target=Get-RegularDirectory $Path
-    $install=Join-Path $env:ProgramFiles 'WSUS Wartung'
+    $install=Join-Path $env:ProgramFiles 'WSUS Maintenance'
     if($target -ine $install){throw "Expected maintenance directory: $install"}
     # Check the installation root before creating a private directory for reports.
     $logs=Get-RegularDirectory (Join-Path $target 'Logs')

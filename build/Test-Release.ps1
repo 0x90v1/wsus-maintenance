@@ -29,7 +29,7 @@ try {
     & (Join-Path $stage 'Test-WsusMaintenance.ps1')
     # Isolate the installer's destination from any real installation on the test machine.
     $env:ProgramFiles=Join-Path $stage 'ProgramFilesFixture'
-    $config=Get-Content (Join-Path $stage 'Wartung.example.json') -Raw -Encoding UTF8|ConvertFrom-Json
+    $config=Get-Content (Join-Path $stage 'Maintenance.example.json') -Raw -Encoding UTF8|ConvertFrom-Json
     $config.HostName=$env:COMPUTERNAME
     $config.Fqdn='wsus.example.invalid'
     $config.CalendarStartMonth='2026-01'
@@ -72,15 +72,64 @@ try {
     }
     $fresh=& $installer -NonInteractive -ConfigPath $configSource -WhatIf
     if($fresh.PreserveConfig -or $fresh.CustomDeclines.Count -or (Test-Path $env:ProgramFiles)){throw 'Fresh plan changed state or enabled declines'}
-    $destination=Join-Path $env:ProgramFiles 'WSUS Wartung'
+    # Exercise the actual discovery, rename and recovery code in a disposable tree.
+    & {
+        foreach($fn in 'Find-PreviousSite','Set-SiteLayout','Get-MigrationTasks'){
+            $node=$ast.Find({param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $fn},$true)
+            . ([scriptblock]::Create($node.Extent.Text))
+        }
+        $root=Join-Path $env:ProgramFiles 'WSUS Maintenance'
+        $configFile=Join-Path $root Maintenance.json
+        $old=Join-Path $env:ProgramFiles 'WSUS Legacy'
+        $null=[IO.Directory]::CreateDirectory((Join-Path $old Logs))
+        [IO.File]::WriteAllText((Join-Path $old VERSION),'1.7.0')
+        foreach($leaf in 'Legacy.example.json','Legacy.json','ApprovalState.json','Logs\sample.json','Invoke-Wsus.ps1'){
+            [IO.File]::WriteAllText((Join-Path $old $leaf),$leaf)
+        }
+        $site=Find-PreviousSite
+        if($site.Directory -ne $old){throw 'Previous site not detected'}
+        $scheduled=@(foreach($name in 'WSUS Legacy','WSUS Filtered Approvals'){
+            $arg=if($name -eq 'WSUS Legacy'){'"'+$old+'\Invoke-Wsus.ps1" -Mode Scheduled -Apply'}else{'"'+$old+'\Invoke-WsusApprovals.ps1" -RuleIds "3,4" -SinceUtc "2026-01-01T00:00:00Z" -Apply'}
+            [pscustomobject]@{TaskName=$name;TaskPath='\';State='Ready';Principal=@{UserId='SYSTEM'};Settings=@{Enabled=$true}
+                Actions=@([pscustomobject]@{Execute="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe";WorkingDirectory=$old;Arguments='-NoProfile -NonInteractive -File '+$arg})}
+        })
+        function Get-ScheduledTask {$scheduled}
+        function Export-ScheduledTask($TaskPath,$TaskName){
+            '<Task><RegistrationInfo><URI>old</URI><Author>old</Author><Description>old</Description></RegistrationInfo><Actions><Exec><WorkingDirectory>old</WorkingDirectory><Arguments>old</Arguments></Exec></Actions></Task>'
+        }
+        $plans=@(Get-MigrationTasks $site)
+        if($plans.Count -ne 2 -or $plans[0].NewName -ne 'WSUS Maintenance' -or $plans[1].NewName -ne 'WSUS Filtered Approvals'){throw 'Unexpected task names'}
+        foreach($plan in $plans){
+            $action=([xml]$plan.Updated).Task.Actions.Exec
+            if($action.WorkingDirectory -ne $root -or $action.Arguments -cne ($scheduled|Where-Object TaskName -eq $plan.Name).Actions[0].Arguments.Replace($old,$root)){throw 'Task arguments changed'}
+        }
+        $scheduled[0].State='Running'
+        $rejected=$false
+        try{$null=Get-MigrationTasks $site}catch{$rejected=$true}
+        if(!$rejected){throw 'Accepted running task'}
+        Set-SiteLayout $site
+        foreach($leaf in 'Maintenance.json','Maintenance.example.json','ApprovalState.json','Logs\sample.json'){
+            if([IO.File]::ReadAllText((Join-Path $root $leaf)) -cne $leaf.Replace('Maintenance','Legacy')){throw "Migration mismatch: $leaf"}
+        }
+        Set-SiteLayout $site -Restore
+        if((Test-Path $root) -or !(Test-Path $site.Config) -or !(Test-Path (Join-Path $old $site.Example))){throw 'Rollback mismatch'}
+        $null=[IO.Directory]::CreateDirectory($root)
+        $rejected=$false
+        try{$null=Find-PreviousSite}catch{$rejected=$true}
+        if(!$rejected){throw 'Accepted conflicting installations'}
+        # Keep the second installation plan separate from these migration fixtures.
+        [IO.Directory]::Move($old,(Join-Path $stage 'PreviousFixture'))
+    }
+
+    $destination=Join-Path $env:ProgramFiles 'WSUS Maintenance'
     $null=[IO.Directory]::CreateDirectory($destination)
     $config.Filters.Preview=$true
-    $installed=Join-Path $destination Wartung.json
+    $installed=Join-Path $destination Maintenance.json
     $config|ConvertTo-Json -Depth 20|Set-Content -LiteralPath $installed -Encoding UTF8
     $before=(Get-FileHash -LiteralPath $installed).Hash
     $upgrade=& $installer -NonInteractive -WhatIf
     if(!$upgrade.PreserveConfig -or $upgrade.CustomDeclines.Count -ne 1 -or $upgrade.CustomDeclines[0] -ne 'Preview' -or (Get-FileHash -LiteralPath $installed).Hash -ne $before){throw 'Upgrade plan changed site policy'}
-    "Verified $($expected.Count) packaged files, checksum, fresh plan and upgrade plan."
+    "Verified $($expected.Count) packaged files, checksum, fresh plan, migration, task paths, rollback and upgrade plan."
 }finally{
     $env:ProgramFiles=$previousProgramFiles
     if((Split-Path $stage) -ine $tempRoot -or (Split-Path $stage -Leaf) -notmatch '^WsusReleaseTest-[a-f0-9]{32}$'){throw 'Unexpected cleanup path'}

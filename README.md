@@ -6,7 +6,7 @@ Maintain a standalone HTTPS WSUS server and its local Windows Internal Database 
 
 ## Quick start
 
-Before extracting the release ZIP, compare its SHA-256 with the accompanying checksum file. For v1.7.0, run `Get-FileHash .\WSUS-Maintenance-v1.7.0.zip -Algorithm SHA256` in Windows PowerShell. The package contents are listed in [Package.psd1](Package.psd1).
+Before extracting the release ZIP, compare its SHA-256 with the accompanying checksum file. For v1.8.0, run `Get-FileHash .\WSUS-Maintenance-v1.8.0.zip -Algorithm SHA256` in Windows PowerShell. The package contents are listed in [Package.psd1](Package.psd1).
 
 On the WSUS server, open **64-bit Windows PowerShell 5.1** in the extracted package directory. This first command validates the package and configuration and prints an installation plan. On a fresh site it prompts for settings. It exits before copying files, creating directories, running tests or an audit, or registering a task.
 
@@ -18,14 +18,16 @@ Run the installer again from an elevated shell to install. On a fresh site, ente
 
 ```powershell
 .\Install-WsusMaintenance.ps1
-Set-Location (Join-Path $env:ProgramFiles 'WSUS Wartung')
+Set-Location (Join-Path $env:ProgramFiles 'WSUS Maintenance')
 .\Get-WsusLog.ps1 | Select-Object -First 1 StartUTC, Mode, Period, State, Warnings, Path
 .\Invoke-Wsus.ps1 -Mode InstallTask
 .\Invoke-Wsus.ps1 -Mode InstallTask -Apply
 .\Invoke-Wsus.ps1 -Mode Tools -Tool TaskInfo
 ```
 
-The task `WSUS Wartung` runs `Invoke-Wsus.ps1 -Mode Scheduled -Apply` as SYSTEM by default. It starts when available after a missed trigger and ignores overlapping starts. Direct runs and the installer share a named mutex.
+The task `WSUS Maintenance` runs `Invoke-Wsus.ps1 -Mode Scheduled -Apply` as SYSTEM by default. It starts when available after a missed trigger and ignores overlapping starts. Direct runs and the installer share a named mutex.
+
+**Existing installations through v1.7.0.** Run the new installer from a separate extracted directory. Preview with `-NonInteractive -WhatIf` and check `PreviousDirectory`. Omit `-RegisterTask` when replacing an existing task. Setup moves the installation to `%ProgramFiles%\WSUS Maintenance`, renames the configuration and template, and preserves logs and the approval cursor. It updates the standard SYSTEM task and any supported filtered approval task, keeping their triggers and enabled states. Review custom tasks and external path references separately. Keep a backup of the site settings and task definitions before moving a customized installation.
 
 ## Prerequisites
 
@@ -35,7 +37,7 @@ The task `WSUS Wartung` runs `Invoke-Wsus.ps1 -Mode Scheduled -Apply` as SYSTEM 
 
 ## Configuration
 
-On installation, an explicit `-ConfigPath` takes precedence over installed `Wartung.json`. If neither exists, the wizard builds a configuration from [Wartung.example.json](Wartung.example.json). A fresh `-NonInteractive` install requires `-ConfigPath`. At runtime, the entry point always reads `Wartung.json` beside the scripts.
+On installation, an explicit `-ConfigPath` takes precedence over installed `Maintenance.json`. If neither exists, the wizard builds a configuration from [Maintenance.example.json](Maintenance.example.json). A fresh `-NonInteractive` install requires `-ConfigPath`. At runtime, the entry point always reads `Maintenance.json` beside the scripts.
 
 | Decision | Wizard and configuration behavior |
 |---|---|
@@ -189,7 +191,7 @@ Use `.\Invoke-Wsus.ps1 -Mode Tools -Tool <name>`. The helper column identifies w
 
 ## Reports and troubleshooting
 
-Look in `%ProgramFiles%\WSUS Wartung\Logs` for `<run-id>.json` and `<run-id>.html`. The journal records UTC times, mode, period, applied changes, step results and errors. The entry point prints the state and journal path on normal completion. Startup errors such as an invalid configuration can occur before a journal exists.
+Look in `%ProgramFiles%\WSUS Maintenance\Logs` for `<run-id>.json` and `<run-id>.html`. The journal records UTC times, mode, period, applied changes, step results and errors. The entry point prints the state and journal path on normal completion. Startup errors such as an invalid configuration can occur before a journal exists.
 
 ```powershell
 .\Get-WsusLog.ps1 -Mode Scheduled -LiveOnly | Select-Object -First 10
