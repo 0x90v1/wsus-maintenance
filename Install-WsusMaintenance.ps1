@@ -63,8 +63,8 @@ function Get-MigrationTasks($Site){
         $xml.Task.RegistrationInfo.URI='\'+$newName
         $xml.Task.RegistrationInfo.Author='Andreas K.'
         $xml.Task.RegistrationInfo.Description=if($daily){'Local WSUS maintenance and verification'}else{'Approve eligible WSUS releases after synchronization'}
-        $xml.Task.Actions.Exec.WorkingDirectory=$root
-        $xml.Task.Actions.Exec.Arguments=$act.Arguments.Replace($oldScript,(Join-Path $root $entry))
+        $xml.Task.Actions.Exec.WorkingDirectory=[string]$root
+        $xml.Task.Actions.Exec.Arguments=[string]$act.Arguments.Replace($oldScript,(Join-Path $root $entry))
         [pscustomobject]@{Name=$task.TaskName;NewName=$newName;Original=$original;Updated=$xml.OuterXml;Enabled=[bool]$task.Settings.Enabled}
     }
 }
