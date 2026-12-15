@@ -22,3 +22,5 @@
 !build/
 !build/New-Release.ps1
 !build/Test-Release.ps1
+
+!Invoke-WsusApprovals.ps1

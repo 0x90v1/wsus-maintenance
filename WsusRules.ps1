@@ -189,3 +189,9 @@ function Get-DeclineReasons($Update, $Rules, $Settings, [datetime]$UtcNow) {
         if ($match){$rule.Name}
     }
 }
+
+# The optional approval task screens English titles before granting any group access.
+function Test-WsusPrerelease($Update) {
+    if([string]::IsNullOrWhiteSpace([string]$Update.Title)){throw 'Missing title'}
+    return ($Update.IsBeta -eq $true -or $Update.Title -match '(?i)(?<![a-z])(?:preview|beta)(?![a-z])')
+}

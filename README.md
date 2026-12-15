@@ -6,7 +6,7 @@ Maintain a standalone HTTPS WSUS server and its local Windows Internal Database 
 
 ## Quick start
 
-Before extracting the release ZIP, compare its SHA-256 with the accompanying checksum file. For v1.6.2, run `Get-FileHash .\WSUS-Maintenance-v1.6.2.zip -Algorithm SHA256` in Windows PowerShell. The package contents are listed in [Package.psd1](Package.psd1).
+Before extracting the release ZIP, compare its SHA-256 with the accompanying checksum file. For v1.7.0, run `Get-FileHash .\WSUS-Maintenance-v1.7.0.zip -Algorithm SHA256` in Windows PowerShell. The package contents are listed in [Package.psd1](Package.psd1).
 
 On the WSUS server, open **64-bit Windows PowerShell 5.1** in the extracted package directory. This first command validates the package and configuration and prints an installation plan. On a fresh site it prompts for settings. It exits before copying files, creating directories, running tests or an audit, or registering a task.
 
@@ -54,6 +54,20 @@ For example, set `Filters.Preview` to `true` in the private JSON file to select 
 .\Install-WsusMaintenance.ps1 -ConfigPath .\site.json -NonInteractive -WhatIf
 .\Install-WsusMaintenance.ps1 -ConfigPath .\site.json -NonInteractive -RegisterTask
 ```
+
+### Optional filtered approvals
+
+Version 1.7.0 adds [Invoke-WsusApprovals.ps1](Invoke-WsusApprovals.ps1). The installer copies it without activating approvals or changing any native rules. This command is independent of the cleanup filters. It rejects English titles containing Preview or Beta, including Edge Beta, and the WSUS beta flag. It does not decline updates, withdraw existing approvals or change revision handling.
+
+Use `Get-WsusServer` and `$server.GetInstallApprovalRules()` to identify all-product install rules without deadlines. Check for other overlapping automatic rules. Review a plan using the numeric rule IDs and a UTC boundary. For example:
+
+```powershell
+.\Invoke-WsusApprovals.ps1 -RuleIds "3,4" -SinceUtc "2026-01-01T00:00:00Z"
+```
+
+For live use choose a fresh cutover after the last successful sync while synchronization is idle. Disable the matching native rules, retain them as templates and run the same command with `-Apply` as an administrator. Schedule that exact command with a fixed cutover every 15 minutes under the maintenance identity. Use 64-bit Windows PowerShell and monitor the task result. The task applies the union of the template groups for each classification. It considers newly arrived, published first revisions only. Existing decisions, declined updates, infrastructure updates and licenses requiring acceptance are skipped. Revisions of approved products continue to follow the WSUS site settings.
+
+The cursor in `ApprovalState.json` belongs to the installation. Preserve it across deployments. An interrupted operation records the update and revision before the first approval. Review conflicts or changed scope before resuming. Monthly `Logs\Approvals-yyyy-MM.jsonl` files hold plans, exclusions, writes and results. Live failures emit Application event 4102. A busy maintenance task or ongoing sync defers processing. To revert, stop scheduling this helper and re-enable the original rules. Review the gap since the last cursor before approving any missed releases.
 
 ## Modes and parameters
 
