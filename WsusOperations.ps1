@@ -1,5 +1,10 @@
 ﻿# Author: Andreas K.
 # Shared helpers for filesystem permissions, IIS evidence and report delivery.
+function Enter-WsusMaintenanceLock($Mutex,[bool]$Routine){
+    $timeout=if($Routine){300000}else{0}
+    try{return $Mutex.WaitOne($timeout)}catch [Threading.AbandonedMutexException]{return $true}
+}
+
 function Get-RegularDirectory([string]$Path,[switch]$Create) {
     if($Path -notmatch '^[A-Za-z]:\\' -or $Path -match '(^|\\)\.\.?($|\\)'){throw "An absolute local path is required: $Path"}
     $full=[IO.Path]::GetFullPath($Path).TrimEnd('\')
@@ -107,7 +112,9 @@ function Read-WsusCookieFaults([string]$Directory, [datetime]$FromUTC, [datetime
                 if($line -notmatch '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d+ UTC\s+Warning\s+.*SoapUtilities\.CreateException\s+.*ErrorCode=CookieExpired,.*Client=([a-f0-9-]{36})\s*$'){continue}
                 $utc=[datetime]::ParseExact($Matches[1],'yyyy-MM-dd HH:mm:ss',[cultureinfo]::InvariantCulture,([Globalization.DateTimeStyles]'AssumeUniversal,AdjustToUniversal'))
                 if($utc -ge $FromUTC.AddSeconds(-1) -and $utc -le $UntilUTC){
-                    [pscustomobject]@{UTC=$utc;ClientId=$Matches[2];Source="$name"+":$lineNumber"}
+                    $clientId=$Matches[2]
+                    $key=if($line -match '^(\S+ \S+) UTC\s+Warning\s+(\S+)\s+SoapUtilities\.CreateException\s'){$Matches[1]+'|'+$Matches[2]}
+                    [pscustomobject]@{UTC=$utc;ClientId=$clientId;Source="$name"+":$lineNumber";FaultKey=$key}
                 }
             }
         }finally{$reader.Dispose()}
@@ -140,11 +147,33 @@ function Resolve-WsusReportingRetries($Posts,$ByIp,$Faults) {
         [pscustomobject]@{
             IP=$ip;Client=$client.FullDomainName;Reason='CookieExpired'
             FailedSource="$($previous.File):$($previous.Line)";FaultSource=$candidates[0].Source
-            RetrySource="$($post.File):$($post.Line)";RetrySeconds=$delay
+            RetrySource="$($post.File):$($post.Line)";RetrySeconds=$delay;FaultKey=$candidates[0].FaultKey
         }
     }
 }
 
+
+function Get-WsusRetryEvidence($Server) {
+    # Only send the service timestamp and process to monitoring. No client identifiers.
+    $until=[datetime]::UtcNow
+    $from=$until.AddMinutes(-40)
+    $setup=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Update Services\Server\Setup'
+    $faults=@(Read-WsusCookieFaults (Get-RegularDirectory (Join-Path $setup.TargetDir 'LogFiles')) $from $until)
+    if(!$faults.Count){return}
+    Import-Module WebAdministration
+    $site=Get-IisSite
+    $dir=Get-RegularDirectory (Join-Path ([Environment]::ExpandEnvironmentVariables($site.logFile.directory)) ('W3SVC'+$site.Id))
+    $files=@(Get-ChildItem -LiteralPath $dir -File -Filter '*.log' | Where-Object LastWriteTimeUtc -ge $from | Sort-Object LastWriteTimeUtc)
+    $posts=@(Read-WsusReportingPosts $files $from $until)
+    $byIp=@{}
+    foreach($client in $Server.GetComputerTargets()){
+        $ip=[string]$client.IPAddress
+        if($ip){$byIp[$ip]=@($byIp[$ip]|Where-Object {$_})+@($client)}
+    }
+    foreach($retry in Resolve-WsusReportingRetries $posts $byIp $faults){
+        if($retry.FaultKey){$retry.FaultKey}
+    }
+}
 
 function Get-WsusReportingHealth {
     $now=[datetime]::UtcNow
@@ -233,7 +262,7 @@ function Get-WsusReportingHealth {
     }catch{[pscustomobject]@{Check='IISReportingEvidence';State='Warning';Error=$_.Exception.Message}}finally{if($manager){$manager.Dispose()}}
     $late=@(foreach($c in $clients|Sort-Object FullDomainName){
         if($recent.ContainsKey([string]$c.Id) -and $c.LastReportedStatusTime.ToUniversalTime() -lt $stale){
-            [pscustomobject]@{Client=$c.FullDomainName;LastSyncUTC=$c.LastSyncTime.ToUniversalTime().ToString('o');LastReportUTC=$(if($c.LastReportedStatusTime.Year -gt 1){$c.LastReportedStatusTime.ToUniversalTime().ToString('o')}else{$null})}
+            [pscustomobject]@{Client=$c.FullDomainName;LastSyncResult=[string]$c.LastSyncResult;LastSyncUTC=$c.LastSyncTime.ToUniversalTime().ToString('o');LastReportUTC=$(if($c.LastReportedStatusTime.Year -gt 1){$c.LastReportedStatusTime.ToUniversalTime().ToString('o')}else{$null})}
         }
     })
     [pscustomobject]@{Check='RecentClientsWithStaleReport';State=if($late.Count){'Warning'}else{'OK'};Clients=$clients.Count;Recent=$recent.Count;ContactHours=$cfg.ClientContactHours;MaxReportAgeHours=$cfg.ClientReportMaxAgeHours;Count=$late.Count;Details=$late}

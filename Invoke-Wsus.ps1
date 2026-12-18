@@ -121,7 +121,7 @@ function Register-Maintenance {
     $entry=Join-Path $dest 'Invoke-Wsus.ps1'
     $action=New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WorkingDirectory $dest -Argument ('-NoProfile -NonInteractive -File "'+$entry+'" -Mode Scheduled -Apply')
     $trigger=New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact($cfg.TaskTime,'HH:mm',[Globalization.CultureInfo]::InvariantCulture))
-    $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit ([timespan]::Zero)
+    $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit ([timespan]::Zero) -RestartCount 3 -RestartInterval ([timespan]::FromMinutes(10))
     $principal=if($TaskCredential){New-ScheduledTaskPrincipal -UserId $TaskCredential.UserName -LogonType Password -RunLevel Highest}
                else{New-ScheduledTaskPrincipal -UserId SYSTEM -LogonType ServiceAccount -RunLevel Highest}
     $task=New-ScheduledTask -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Local WSUS maintenance and verification'
@@ -532,7 +532,10 @@ function Export-PdfReport([string]$File){
 $mutex=[Threading.Mutex]::new($false,'Global\WsusMaintenance.Run')
 $locked=$false
 try{
-    try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
+    # A short approval pass can start just before a scheduled run. Keep one writer.
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $locked=Enter-WsusMaintenanceLock $mutex ($write -and $Mode -in 'Scheduled','First','Daily','Monthly','Quarterly')
+    $run.LockWaitMilliseconds=$timer.ElapsedMilliseconds
     if(!$locked){throw 'Another WSUS maintenance instance is running'}
     if($write -and $Mode -in 'First','Daily','Monthly','Quarterly','Scheduled'){Write-WsusEvent 4100}
     $period=Get-RunPeriod $cfg (Get-Date) $Mode

@@ -20,6 +20,29 @@ foreach($f in Get-ChildItem $root -Filter '*.ps1'){
 . (Join-Path $root 'WsusDatabase.ps1')
 $tested=0
 function Assert-Case($name,$value){if(!$value){throw "Failed: $name"};$script:tested++}
+& {
+    $gate=[pscustomobject]@{Timeout=-1}
+    $gate|Add-Member ScriptMethod WaitOne {param($ms) $this.Timeout=$ms;return ($ms -gt 0)}
+    Assert-Case 'Live routine waits up to five minutes' ((Enter-WsusMaintenanceLock $gate $true) -and $gate.Timeout -eq 300000)
+    Assert-Case 'Other modes fail fast' (!(Enter-WsusMaintenanceLock $gate $false) -and !$gate.Timeout)
+    $fn=$asts['Install-WsusMaintenance.ps1'].Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-StandardSchedule'},$true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+    [xml]$daily='<Task xmlns="urn:test"><Triggers><CalendarTrigger><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger></Triggers><Settings><Enabled>false</Enabled></Settings></Task>'
+    [xml]$approval='<Task><Triggers><TimeTrigger><StartBoundary>2026-01-01T13:15:00+01:00</StartBoundary><Repetition><Interval>PT15M</Interval></Repetition></TimeTrigger></Triggers><Actions><Exec><Arguments>-Apply</Arguments></Exec></Actions></Task>'
+    foreach($pass in 1,2){
+        Set-StandardSchedule $daily $true 0
+        Set-StandardSchedule $approval $false 0
+    }
+    $retry=$daily.Task.Settings.RestartOnFailure
+    Assert-Case 'Three retries ten minutes apart' ($retry.Interval -eq 'PT10M' -and [string]$retry.Count -eq '3' -and $daily.Task.Settings.Enabled -eq 'false')
+    Assert-Case 'Approval phase and evidence are idempotent' ($approval.Task.Triggers.TimeTrigger.StartBoundary -eq '2026-01-01T13:20:00+01:00' -and $approval.Task.Actions.Exec.Arguments -eq '-Apply -ReportRetries')
+    Set-StandardSchedule $approval $false 58
+    Assert-Case 'Custom minute wraps to next phase' ($approval.Task.Triggers.TimeTrigger.StartBoundary -like '*T13:18:*')
+    $approval.Task.Triggers.TimeTrigger.Repetition.Interval='PT5M'
+    $rejected=$false
+    try{Set-StandardSchedule $approval $false 0}catch{$rejected=$true}
+    Assert-Case 'Reject custom cadence' $rejected
+}
 foreach($pair in @(@('2026-01-01','Quarterly'),@('2026-02-01','Monthly'),@('2026-02-02','Daily'),@('2026-10-01','Quarterly'))){
     Assert-Case "Calendar $($pair[0])" ((Get-RunPeriod $cfg ([datetime]$pair[0]) Scheduled) -eq $pair[1])
 }
@@ -296,6 +319,7 @@ try{
     $pair=@($bad,$good)
     $resolved=@(Resolve-WsusReportingRetries $pair $byIp $faults)
     Assert-Case 'Same-second retry with source lines' ($resolved.Count -eq 1 -and $resolved[0].RetrySource -eq 'example.log:9')
+    Assert-Case 'Match a retry to the exact service warning' ($resolved[0].FaultKey -ceq '2020-01-01 11:59:59.999|w3wp.1')
     Assert-Case 'No evidence keeps the warning' (@(Resolve-WsusReportingRetries $pair $byIp @()).Count -eq 0)
     Assert-Case 'A missing retry keeps the warning' (@(Resolve-WsusReportingRetries @($bad) $byIp $faults).Count -eq 0)
     Assert-Case 'Ambiguous fault keeps the warning' (@(Resolve-WsusReportingRetries $pair $byIp ($faults+$faults)).Count -eq 0)

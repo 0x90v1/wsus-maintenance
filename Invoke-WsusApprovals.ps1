@@ -13,12 +13,15 @@ Comma-separated IDs of install rules for all products, without deadlines.
 Initial boundary, for example 2026-01-01T00:00:00Z. Keep this value fixed.
 .PARAMETER Apply
 Write approvals and advance the persistent synchronization cursor.
+.PARAMETER ReportRetries
+Include confirmed reporting retries in live journal summaries for monitoring.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+(,\d+)*$')][string]$RuleIds,
     [Parameter(Mandatory)][ValidatePattern('^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')][string]$SinceUtc,
-    [switch]$Apply
+    [switch]$Apply,
+    [switch]$ReportRetries
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'WsusOperations.ps1')
@@ -56,6 +59,11 @@ try{
     $server=Get-WsusServer -Name $cfg.Fqdn -PortNumber $cfg.TlsPort -UseSsl
     $server.PreferredCulture='en'
     if($server.Name.Split('.')[0] -ine $cfg.HostName -or $server.GetConfiguration().IsReplicaServer){throw 'Expected a standalone local server'}
+    # Monitoring must never block approvals. Missing evidence keeps the alert actionable.
+    if($ReportRetries -and $Apply){
+        try{$summary.RecoveredCookies=@(Get-WsusRetryEvidence $server)}
+        catch{$summary.EvidenceError=$_.Exception.Message;Write-Warning $summary.EvidenceError}
+    }
     $sub=$server.GetSubscription()
     if($sub.GetSynchronizationStatus() -ne 'NotProcessing'){$summary.State='Synchronizing';return}
     $rules=@($server.GetInstallApprovalRules()|Where-Object Id -in $ids)

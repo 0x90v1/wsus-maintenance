@@ -1,4 +1,4 @@
-﻿# WSUS Maintenance
+# WSUS Maintenance
 
 Maintain a standalone HTTPS WSUS server and its local Windows Internal Database (WID) with Windows PowerShell. The installer audits the site. The operator chooses when to enable live maintenance and which update families may be declined.
 
@@ -6,7 +6,7 @@ Maintain a standalone HTTPS WSUS server and its local Windows Internal Database 
 
 ## Quick start
 
-Before extracting the release ZIP, compare its SHA-256 with the accompanying checksum file. For v1.8.0, run `Get-FileHash .\WSUS-Maintenance-v1.8.0.zip -Algorithm SHA256` in Windows PowerShell. The package contents are listed in [Package.psd1](Package.psd1).
+Before extracting the release ZIP, compare its SHA-256 with the accompanying checksum file. For v1.8.1, run `Get-FileHash .\WSUS-Maintenance-v1.8.1.zip -Algorithm SHA256` in Windows PowerShell. The package contents are listed in [Package.psd1](Package.psd1).
 
 On the WSUS server, open **64-bit Windows PowerShell 5.1** in the extracted package directory. This first command validates the package and configuration and prints an installation plan. On a fresh site it prompts for settings. It exits before copying files, creating directories, running tests or an audit, or registering a task.
 
@@ -25,7 +25,7 @@ Set-Location (Join-Path $env:ProgramFiles 'WSUS Maintenance')
 .\Invoke-Wsus.ps1 -Mode Tools -Tool TaskInfo
 ```
 
-The task `WSUS Maintenance` runs `Invoke-Wsus.ps1 -Mode Scheduled -Apply` as SYSTEM by default. It starts when available after a missed trigger and ignores overlapping starts. Direct runs and the installer share a named mutex.
+The task `WSUS Maintenance` runs `Invoke-Wsus.ps1 -Mode Scheduled -Apply` as SYSTEM by default. It starts when available after a missed trigger and ignores overlapping starts. Live routine runs wait up to five minutes for the shared lock and record `LockWaitMilliseconds`. Newly registered daily tasks retry a failed execution up to three times at ten-minute intervals. The installer and manual tools fail fast when busy. A retry starts a new run and may revisit previously completed steps.
 
 **Existing installations through v1.7.0.** Run the new installer from a separate extracted directory. Preview with `-NonInteractive -WhatIf` and check `PreviousDirectory`. Omit `-RegisterTask` when replacing an existing task. Setup moves the installation to `%ProgramFiles%\WSUS Maintenance`, renames the configuration and template, and preserves logs and the approval cursor. It updates the standard SYSTEM task and any supported filtered approval task, keeping their triggers and enabled states. Review custom tasks and external path references separately. Keep a backup of the site settings and task definitions before moving a customized installation.
 
@@ -67,7 +67,11 @@ Use `Get-WsusServer` and `$server.GetInstallApprovalRules()` to identify all-pro
 .\Invoke-WsusApprovals.ps1 -RuleIds "3,4" -SinceUtc "2026-01-01T00:00:00Z"
 ```
 
-For live use choose a fresh cutover after the last successful sync while synchronization is idle. Disable the matching native rules, retain them as templates and run the same command with `-Apply` as an administrator. Schedule that exact command with a fixed cutover every 15 minutes under the maintenance identity. Use 64-bit Windows PowerShell and monitor the task result. The task applies the union of the template groups for each classification. It considers newly arrived, published first revisions only. Existing decisions, declined updates, infrastructure updates and licenses requiring acceptance are skipped. Revisions of approved products continue to follow the WSUS site settings.
+For live use choose a fresh cutover after the last successful sync while synchronization is idle. Disable the matching native rules, retain them as templates and run the same command with `-Apply` as an administrator. Schedule that command with a fixed cutover every 15 minutes under the maintenance identity. Offset it by five minutes from daily maintenance (for example 08:05, 08:20, 08:35 and 08:50 for an 08:00 daily run). Use 64-bit Windows PowerShell and monitor the task result. The task applies the union of the template groups for each classification. It considers newly arrived, published first revisions only. Existing decisions, declined updates, infrastructure updates and licenses requiring acceptance are skipped. Revisions of approved products continue to follow the WSUS site settings.
+
+For existing standard tasks, run `.\Install-WsusMaintenance.ps1 -NonInteractive -UpdateSchedules` from an extracted package. This enables daily retries, aligns the approval offset and adds `-ReportRetries` to the approval command. It preserves the saved settings, rule IDs, cutover, cursor and enabled states. Custom triggers require manual review. Without this switch a normal package refresh leaves existing schedules alone.
+
+With `-ReportRetries -Apply`, each approval pass can record `RecoveredCookies` in the summary. Each key combines the UTC service warning timestamp and worker process, separated by a pipe. The 40-minute lookback requires an unambiguous client, a matching cookie fault and an adjacent IIS 500 to 200 retry within five seconds. Missing evidence does not clear a fault. Check `EvidenceError` for collection errors. Allow time for the next pass and index delivery before alerting.
 
 The cursor in `ApprovalState.json` belongs to the installation. Preserve it across deployments. An interrupted operation records the update and revision before the first approval. Review conflicts or changed scope before resuming. Monthly `Logs\Approvals-yyyy-MM.jsonl` files hold plans, exclusions, writes and results. Live failures emit Application event 4102. A busy maintenance task or ongoing sync defers processing. To revert, stop scheduling this helper and re-enable the original rules. Review the gap since the last cursor before approving any missed releases.
 
@@ -113,6 +117,7 @@ The cursor in `ApprovalState.json` belongs to the installation. Preserve it acro
 |---|---|---|---|---|
 | Installer `-ConfigPath` | String | Fresh unattended install | Unset | Supply a complete site configuration. On upgrade this explicitly replaces the installed file. |
 | Installer `-RegisterTask` | Switch | No | Off | Register the task after a successful audit. |
+| Installer `-UpdateSchedules` | Switch | No | Off | Refresh existing standard SYSTEM tasks with the saved settings. Requires the daily task. Updates the optional 15-minute `WSUS Filtered Approvals` task if present. Do not combine with `-RegisterTask` or `-ConfigPath`. |
 | Installer `-NonInteractive` | Switch | No | Off | Skip the setup wizard and use supplied or installed settings. |
 | Reader `-Path` | String | No | `Logs` beside the reader | Directory containing run-ID JSON files. |
 | Reader `-Since` | DateTimeOffset | No | `DateTimeOffset.MinValue` | Include runs starting at or after this instant. |
@@ -219,6 +224,8 @@ Look in `%ProgramFiles%\WSUS Maintenance\Logs` for `<run-id>.json` and `<run-id>
 Live routine runs emit Windows **Application** events from `WSUS Maintenance`. Event `4100` marks the start, `4101` completion (possibly with warnings) and `4102` failure. In Splunk, correlate the host and run ID. Monitor failed and missing scheduled completions separately from native WSUS `SoftwareDistribution.log` errors or a missing service-log feed. Alert recipients and suppression belong in the monitoring system when script mail is off.
 
 ## Version history
+
+**1.8.1** adds bounded lock waits, daily task retries, staggered approvals and verified reporting retry evidence. Only a scheduled 4101 with state `Completed` should reset the successful-run monitor.
 
 See the [changelog](CHANGELOG.md) for changes in each release.
 
