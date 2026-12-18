@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.8.1 - 2026-12-18
+
+### Fixed
+
+- Wait up to five minutes for the shared lock on live routine runs. Record the wait in the JSON journal. Newly registered daily tasks retry three times at ten-minute intervals.
+- Add an opt-in installer schedule refresh for existing standard SYSTEM tasks. Offset filtered approvals by five minutes from the daily task's quarter-hour phase, preserving the cutover and rule scope.
+- Optionally record verified HTTP retries in the approval journal for monitoring. Include the last scan result in stale-client details.
+
 ## 1.8.0 - 2026-12-15
 
 ### Changed

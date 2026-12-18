@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 # Author: Andreas K.
 <#
 .SYNOPSIS
@@ -7,11 +7,14 @@ Installs or upgrades the complete local WSUS Maintenance package.
 Fresh interactive installs ask for site settings and explicit decline rules.
 Use -ConfigPath for unattended installs. Upgrades preserve Maintenance.json unless
 you explicitly supply a replacement. Task registration is opt-in.
+.PARAMETER UpdateSchedules
+Refresh existing standard SYSTEM schedules, including retry evidence for filtered approvals.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$ConfigPath,
     [switch]$RegisterTask,
+    [switch]$UpdateSchedules,
     [switch]$NonInteractive
 )
 $ErrorActionPreference='Stop'
@@ -39,7 +42,36 @@ function Find-PreviousSite {
     $sites
 }
 
-function Get-MigrationTasks($Site){
+function Set-StandardSchedule([xml]$Xml,[bool]$Daily,[int]$Minute){
+    $triggers=$Xml.Task.Triggers
+    if($triggers.ChildNodes.Count -ne 1){throw 'Expected a single trigger'}
+    if($Daily){
+        if($triggers.CalendarTrigger.ScheduleByDay.DaysInterval -ne '1' -or $triggers.CalendarTrigger.Repetition){throw 'Expected daily maintenance'}
+        $settings=$Xml.Task.Settings
+        # Keep the original principal, trigger, battery policy and execution limit.
+        foreach($node in @($settings.SelectNodes("*[local-name()='RestartOnFailure']"))){$null=$settings.RemoveChild($node)}
+        $restart=$Xml.CreateElement('RestartOnFailure',$settings.NamespaceURI)
+        foreach($key in 'Interval','Count'){
+            $child=$Xml.CreateElement($key,$settings.NamespaceURI)
+            $child.InnerText=if($key -eq 'Interval'){'PT10M'}else{'3'}
+            $null=$restart.AppendChild($child)
+        }
+        $null=$settings.AppendChild($restart)
+    }else{
+        $trigger=$triggers.TimeTrigger
+        if($trigger.Repetition.Interval -ne 'PT15M' -or $trigger.Repetition.Duration -or $trigger.EndBoundary){throw 'Expected continuous 15-minute approvals'}
+        # Anchor the phase to the actual daily trigger, including non-hourly starts.
+        $stamp=[string]$trigger.StartBoundary
+        if($stamp -notmatch '^(\d{4}-\d\d-\d\dT\d\d:)(\d\d)(:\d\d.*)$'){throw 'Invalid approval boundary'}
+        $offset=($Minute+5)%15
+        $newMinute=15*[math]::Floor([int]$Matches[2]/15)+$offset
+        $trigger.StartBoundary=[string]($Matches[1]+$newMinute.ToString('00')+$Matches[3])
+        $action=$Xml.Task.Actions.Exec
+        if($action.Arguments -notmatch ' -ReportRetries$'){$action.Arguments=[string]($action.Arguments+' -ReportRetries')}
+    }
+}
+
+function Get-MigrationTasks($Site,[switch]$Refresh){
     $found=@(Get-ScheduledTask|Where-Object {
         $_.TaskName -in $Site.Name,'WSUS Maintenance' -or
         ($_.Actions.Arguments -join ' ').IndexOf($Site.Directory+'\',[StringComparison]::OrdinalIgnoreCase) -ge 0 -or
@@ -51,8 +83,8 @@ function Get-MigrationTasks($Site){
         $act=$task.Actions[0]
         $oldScript=Join-Path $Site.Directory $entry
         $argumentPattern='^(?:-NoLogo )?-NoProfile -NonInteractive -File "'+[regex]::Escape($oldScript)+'" '
-        $argumentPattern+=if($daily){'-Mode Scheduled -Apply$'}else{'-RuleIds "?[0-9,]+"? -SinceUtc "?[0-9T:Z-]+"? -Apply$'}
-        if($act.Arguments -notmatch $argumentPattern -or $task.TaskPath -ne '\' -or $task.TaskName -eq 'WSUS Maintenance' -or $task.Actions.Count -ne 1 -or
+        $argumentPattern+=if($daily){'-Mode Scheduled -Apply$'}else{'-RuleIds "?[0-9,]+"? -SinceUtc "?[0-9T:Z-]+"? -Apply(?: -ReportRetries)?$'}
+        if($act.Arguments -notmatch $argumentPattern -or $task.TaskPath -ne '\' -or (!$Refresh -and $task.TaskName -eq 'WSUS Maintenance') -or $task.Actions.Count -ne 1 -or
            $task.State -notin 'Ready','Disabled' -or $task.Principal.UserId -notin 'SYSTEM','S-1-5-18','NT AUTHORITY\SYSTEM' -or
            $act.Execute -ine "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -or
            $act.WorkingDirectory -ine $Site.Directory -or !$act.Arguments.Contains('"'+$oldScript+'"') -or
@@ -65,6 +97,12 @@ function Get-MigrationTasks($Site){
         $xml.Task.RegistrationInfo.Description=if($daily){'Local WSUS maintenance and verification'}else{'Approve eligible WSUS releases after synchronization'}
         $xml.Task.Actions.Exec.WorkingDirectory=[string]$root
         $xml.Task.Actions.Exec.Arguments=[string]$act.Arguments.Replace($oldScript,(Join-Path $root $entry))
+        if($UpdateSchedules){
+            if(!$daily -and $task.TaskName -ne 'WSUS Filtered Approvals'){throw 'Review custom approval tasks separately'}
+            $minute=[int]$cfg.TaskTime.Split(':')[1]
+            if($daily -and ([string]$xml.Task.Triggers.CalendarTrigger.StartBoundary -notlike ('*T'+$cfg.TaskTime+':*'))){throw 'Daily trigger differs from TaskTime'}
+            Set-StandardSchedule $xml $daily $minute
+        }
         [pscustomobject]@{Name=$task.TaskName;NewName=$newName;Original=$original;Updated=$xml.OuterXml;Enabled=[bool]$task.Settings.Enabled}
     }
 }
@@ -167,7 +205,9 @@ if($ConfigPath -or $existing){
     $configBytes=[Text.UTF8Encoding]::new($false).GetBytes(($cfg|ConvertTo-Json -Depth 20))
 }
 Test-SiteConfig $cfg
+if($UpdateSchedules -and (!$existing -or $RegisterTask -or $ConfigPath)){throw 'Use -UpdateSchedules with an existing installation and its saved settings only'}
 $plan=[pscustomobject]@{Destination=$root;PreviousDirectory=$migration.Directory;Version=([IO.File]::ReadAllText((Join-Path $PSScriptRoot VERSION))).Trim()
+    UpdateSchedules=[bool]$UpdateSchedules
     Server=$cfg.Fqdn;Backup=$cfg.BackupDirectory;Keep=$cfg.KeepBackups;Start=$cfg.TaskTime;RegisterTask=[bool]$RegisterTask
     PreserveConfig=($existing -and !$ConfigPath);CustomDeclines=@(foreach($rule in $cfg.Filters.PSObject.Properties){if($rule.Value){$rule.Name}})
     NativeExpired=($cfg.NativeDeclineExpired -ne $false);NativeSuperseded=($cfg.NativeDeclineSuperseded -ne $false)
@@ -208,19 +248,26 @@ function Write-AtomicFile([string]$Path,[byte[]]$Bytes){
 try{
     try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
     if(!$locked){throw 'Another maintenance or installation is running'}
-    if($migration){
-        $current=Find-PreviousSite
-        if(!$current -or $current.Directory -ine $migration.Directory){throw 'Previous site changed during setup'}
-        if($PSScriptRoot -ieq $migration.Directory -or $PSScriptRoot.StartsWith($migration.Directory+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Extract the new package outside the existing installation'}
-        if(@(Get-ChildItem -LiteralPath $migration.Directory -Force|Where-Object {$_.Attributes -band 1024}).Count){throw 'Unexpected link in previous installation'}
-        $migratingTasks=@(Get-MigrationTasks $migration)
+    if($migration -or $UpdateSchedules){
+        if($migration){
+            $current=Find-PreviousSite
+            if(!$current -or $current.Directory -ine $migration.Directory){throw 'Previous site changed during setup'}
+            if($PSScriptRoot -ieq $migration.Directory -or $PSScriptRoot.StartsWith($migration.Directory+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Extract the new package outside the existing installation'}
+            if(@(Get-ChildItem -LiteralPath $migration.Directory -Force|Where-Object {$_.Attributes -band 1024}).Count){throw 'Unexpected link in previous installation'}
+            $migratingTasks=@(Get-MigrationTasks $migration)
+        }else{
+            $migratingTasks=@(Get-MigrationTasks ([pscustomobject]@{Name='WSUS Maintenance';Directory=$root}) -Refresh)
+        }
+        if($UpdateSchedules -and !@($migratingTasks|Where-Object NewName -eq 'WSUS Maintenance').Count){throw 'No standard daily task found'}
         if($RegisterTask -and @($migratingTasks|Where-Object NewName -eq 'WSUS Maintenance').Count){throw 'An existing task will migrate automatically. Omit -RegisterTask.'}
         foreach($task in $migratingTasks){
             if($task.Enabled){$null=Disable-ScheduledTask -TaskName $task.Name -TaskPath '\';$paused.Add($task.Name)}
             if((Get-ScheduledTask -TaskName $task.Name -TaskPath '\').State -ne 'Disabled'){throw 'Task became busy during migration'}
         }
-        Set-SiteLayout $migration
-        $movedSite=$true
+        if($migration){
+            Set-SiteLayout $migration
+            $movedSite=$true
+        }
     }
     $logs=Get-PrivateReportDirectory $root
     if(!$existing -and (Test-Path -LiteralPath $configFile)){throw 'Configuration appeared during setup. Retry to preserve it.'}
@@ -271,6 +318,12 @@ try{
         $null=Register-ScheduledTask -TaskName $task.NewName -TaskPath '\' -Xml $task.Updated -Force:($task.Name -eq $task.NewName)
         $updatedTasks.Add($task.NewName)
         $check=Get-ScheduledTask -TaskName $task.NewName -TaskPath '\'
+        if($UpdateSchedules){
+            if($task.NewName -eq 'WSUS Maintenance'){
+                if($check.Settings.RestartCount -ne 3 -or $check.Settings.RestartInterval -ne 'PT10M'){throw 'Retry settings did not persist'}
+            }elseif($check.Triggers.Repetition.Interval -ne 'PT15M' -or
+                [datetimeoffset]::Parse($check.Triggers.StartBoundary) -ne [datetimeoffset]::Parse(([xml]$task.Updated).Task.Triggers.TimeTrigger.StartBoundary)){throw 'Approval schedule did not persist'}
+        }
         if($check.Actions.WorkingDirectory -ine $root -or $check.Actions.Arguments -cne ([xml]$task.Updated).Task.Actions.Exec.Arguments -or
            [bool]$check.Settings.Enabled -ne $task.Enabled){throw 'Task readback failed'}
     }
